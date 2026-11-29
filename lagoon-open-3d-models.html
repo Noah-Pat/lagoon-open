@@ -125,6 +125,8 @@ h1{font-family:var(--display);font-weight:400;font-size:clamp(42px,8.5vw,60px);l
 .opp-crown{font-size:14px;color:var(--sun)}
 .opp-tier{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--cyan)}
 .opp-desc{font-size:11.5px;color:var(--ink-dim);line-height:1.3}
+.settings-slot .settings{display:flex;flex-wrap:wrap;gap:6px}
+.settings .btn{background:rgba(255,248,236,.08)}
 .sec-lbl{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ink-dim);margin:2px 0 -6px}
 .venue-card{padding:9px 11px 9px}
 .venue-card .opp-nm{font-size:17px}
@@ -1642,7 +1644,9 @@ async function loadBlenderModels() {
 const MDL = (await loadBlenderModels()) || {};
 (() => {
 "use strict";
-const $ = id => document.getElementById(id);
+// Falls back to the settings panel, which is briefly detached while a menu card is being replaced
+let settingsPanelRef = null;
+const $ = id => document.getElementById(id) || (settingsPanelRef ? settingsPanelRef.querySelector("#" + id) : null);
 const cv = $("court");
 
 // =========================================================================
@@ -2700,20 +2704,66 @@ const FAN_SHIRTS = [[0.92, 0.92, 0.88], [0.18, 0.28, 0.52], [0.72, 0.18, 0.16], 
   [0.86, 0.52, 0.64], [0.12, 0.12, 0.14], [0.58, 0.74, 0.9], [0.95, 0.95, 0.95], [0.44, 0.24, 0.5]];
 const FAN_SKINS = [[0.76, 0.50, 0.32], [0.55, 0.30, 0.16], [0.88, 0.64, 0.46], [0.36, 0.18, 0.09], [0.68, 0.42, 0.24]];
 const FAN_HATS = [[0.95, 0.94, 0.88], [0.86, 0.74, 0.48], [0.14, 0.2, 0.36]];
-function addFan(b, x, y, z, facesX, i) {
-  const sh = FAN_SHIRTS[Math.floor(ihash(i, 3) * FAN_SHIRTS.length)], sk = FAN_SKINS[Math.floor(ihash(i, 5) * FAN_SKINS.length)];
+function addFan(b, x, y, z, facesX, i, shirts = FAN_SHIRTS) {
+  const sh = shirts[Math.floor(ihash(i, 3) * shirts.length)], sk = FAN_SKINS[Math.floor(ihash(i, 5) * FAN_SKINS.length)];
   const lean = (ihash(i, 9) - 0.5) * 0.06;
   if (facesX) b.addBox(x, y + 0.27, z, 0.11, 0.24, 0.17, sh); else b.addBox(x, y + 0.27, z, 0.17, 0.24, 0.11, sh);
   b.addSphere(x + (facesX ? lean : 0), y + 0.64, z + (facesX ? 0 : lean), 0.1, 0.115, 0.1, 6, 4, sk);
   if (ihash(i, 11) < 0.22) b.addCyl(x, y + 0.72, z, 0.15, 0.1, 0, 0.07, 8, FAN_HATS[Math.floor(ihash(i, 13) * FAN_HATS.length)]);
 }
-function addTree(b, x, z, s, i, leaf) {
-  b.addCyl(x, 0, z, 0.32 * s, 0.22 * s, 0, 5.5 * s, 8, [0.24, 0.17, 0.11], false);
+function addTree(b, x, z, s, i, leaf, y0 = 0) {
+  b.addCyl(x, y0, z, 0.32 * s, 0.22 * s, 0, 5.5 * s, 8, [0.24, 0.17, 0.11], false);
   const n = 3 + Math.floor(ihash(i, 2) * 2);
   for (let k = 0; k < n; k++) {
     const a = ihash(i, k + 4) * TAU, rr = (0.6 + ihash(i, k + 9)) * s;
     const c = leaf[Math.floor(ihash(i, k + 15) * leaf.length)];
-    b.addSphere(x + Math.cos(a) * rr * 1.2, (6.2 + ihash(i, k + 21) * 2.4) * s, z + Math.sin(a) * rr * 1.2, 2.3 * s, 2.0 * s, 2.3 * s, 8, 6, c);
+    b.addSphere(x + Math.cos(a) * rr * 1.2, y0 + (6.2 + ihash(i, k + 21) * 2.4) * s, z + Math.sin(a) * rr * 1.2, 2.3 * s, 2.0 * s, 2.3 * s, 8, 6, c);
+  }
+}
+// Square beam between two points (any direction): trusses, cables, diagonal braces
+function addBeam(b, ax, ay, az, bx, by, bz, r, col) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz) || 1, d = [dx / len, dy / len, dz / len];
+  const up = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  let u = [d[1] * up[2] - d[2] * up[1], d[2] * up[0] - d[0] * up[2], d[0] * up[1] - d[1] * up[0]];
+  const ul = Math.hypot(u[0], u[1], u[2]); u = u.map(q => q / ul);
+  const v = [u[1] * d[2] - u[2] * d[1], u[2] * d[0] - u[0] * d[2], u[0] * d[1] - u[1] * d[0]];
+  const off = (c0, c1) => [0, 1, 2].map(k => (u[k] * c0 + v[k] * c1) * r);
+  const cs = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+  for (let k = 0; k < 4; k++) {
+    const o0 = off(...cs[k]), o1 = off(...cs[(k + 1) % 4]);
+    const n = [o0[0] + o1[0], o0[1] + o1[1], o0[2] + o1[2]], nl = Math.hypot(n[0], n[1], n[2]) || 1;
+    const A = [ax + o0[0], ay + o0[1], az + o0[2]], B = [ax + o1[0], ay + o1[1], az + o1[2]];
+    const C = [bx + o1[0], by + o1[1], bz + o1[2]], D = [bx + o0[0], by + o0[1], bz + o0[2]];
+    const e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]], e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+    const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const nn = [n[0] / nl, n[1] / nl, n[2] / nl];
+    if (cr[0] * nn[0] + cr[1] * nn[1] + cr[2] * nn[2] >= 0) addQuad(b, A, B, C, D, nn, col); else addQuad(b, D, C, B, A, nn, col);
+  }
+}
+// Static person (officials, ball kids, staff). face: "+x" | "-x" | "+z" | "-z"; pose: "stand" | "crouch" | "sit"
+function addFigure(b, x, y0, z, face, pose, c) {
+  const fx = face === "+x" ? 1 : face === "-x" ? -1 : 0, fz = face === "+z" ? 1 : face === "-z" ? -1 : 0;
+  const ax = fz !== 0 ? 1 : 0, az = fx !== 0 ? 1 : 0;   // across-the-body axis
+  const P = (a, h, f) => [x + ax * a + fx * f, y0 + h, z + az * a + fz * f];
+  const box = (a, h, f, ha, hh, hf, col) => { const [px, py, pz] = P(a, h, f); b.addBox(px, py, pz, ax ? ha : hf, hh, az ? ha : hf, col); };
+  if (pose === "stand") {
+    for (const s of [-1, 1]) { box(s * 0.09, 0.42, 0, 0.065, 0.42, 0.075, c.legs); box(s * 0.09, 0.04, 0.05, 0.06, 0.04, 0.12, c.shoes || [0.95, 0.95, 0.95]); }
+    box(0, 1.12, 0, 0.17, 0.28, 0.1, c.shirt);
+    for (const s of [-1, 1]) box(s * 0.215, 1.1, 0, 0.045, 0.27, 0.05, c.sleeve || c.shirt);
+    const [hx, hy, hz] = P(0, 1.53, 0); b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
+    if (c.cap) { b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap); box(0, 1.6, 0.1, 0.08, 0.012, 0.07, c.cap); }
+  } else if (pose === "crouch") {
+    for (const s of [-1, 1]) { box(s * 0.1, 0.24, 0.05, 0.065, 0.24, 0.08, c.legs); box(s * 0.1, 0.45, 0.14, 0.065, 0.06, 0.13, c.legs); }
+    box(0, 0.78, 0.02, 0.17, 0.26, 0.11, c.shirt);
+    for (const s of [-1, 1]) box(s * 0.2, 0.6, 0.17, 0.045, 0.2, 0.05, c.sleeve || c.shirt);
+    const [hx, hy, hz] = P(0, 1.17, 0.05); b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
+    if (c.cap) { b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap); box(0, 1.24, 0.15, 0.08, 0.012, 0.07, c.cap); }
+  } else { // sit: y0 is the seat height
+    for (const s of [-1, 1]) { box(s * 0.09, 0.06, 0.2, 0.065, 0.06, 0.2, c.legs); box(s * 0.09, -0.22, 0.38, 0.06, 0.24, 0.06, c.legs); }
+    box(0, 0.38, 0, 0.17, 0.26, 0.1, c.shirt);
+    for (const s of [-1, 1]) box(s * 0.215, 0.3, 0.1, 0.045, 0.2, 0.05, c.sleeve || c.shirt);
+    const [hx, hy, hz] = P(0, 0.78, 0); b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
+    if (c.cap) b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap);
   }
 }
 // Umpire's high chair (shared design, recoloured per venue)
@@ -2732,18 +2782,21 @@ function addBench(b, bx, bz, seat, leg) {
   b.addBox(bx, 0.22, bz - 0.75, 0.18, 0.22, 0.04, leg);
   b.addBox(bx, 0.22, bz + 0.75, 0.18, 0.22, 0.04, leg);
 }
+function planeMesh(w, h, mat, parent, x, y, z, ry) {
+  const m = addMesh(new THREE.PlaneGeometry(w, h), mat, parent, false, false); m.position.set(x, y, z); m.rotation.y = ry; return m;
+}
 
-// ---------- CLASSIC LAWN: grass court, green walls, packed stadium, live scoreboard ----------
+// ---------- CLASSIC LAWN: grass court, ivy walls, two-tier stadium under an open truss roof ----------
 const CLASSIC = { x0: -9.95, x1: 9.95, z0: -6.6, z1: L + 6.6 };
-let scoreboard = null;
+let scoreboard = null, speedBoard = null, clockFace = null;
 function mkClassicCourtTex() {
   return mkSurfaceTex({
     ...CLASSIC, SW: 1024, SH: 2048, normalK: 0.5, lineRough: 0.62, lineCol: [246, 246, 240],
     surf(x, z, inPlay, px, py, out) {
-      const band = (Math.floor((z - NET) / 1.49 + 100.5) & 1) ? 1.08 : 0.93; // mowing stripes across the court
+      const band = (Math.floor((z - NET) / 1.49 + 100.5) & 1) ? 1.11 : 0.9; // mowing stripes across the court
       const fine = (ihash(px, py) - 0.5) * 16;
       const blot = (vnoise2(x * 0.9, z * 0.9) - 0.5) * 14 + (vnoise2(x * 4.2, z * 4.2) - 0.5) * 8;
-      let r = 62 * band + fine * 0.55 + blot * 0.5, gr = 124 * band + fine + blot, b = 46 * band + fine * 0.35 + blot * 0.3;
+      let r = 66 * band + fine * 0.55 + blot * 0.5, gr = 128 * band + fine + blot, b = 46 * band + fine * 0.35 + blot * 0.3;
       // Worn, bare earth where players stand on the baselines and at the service T
       let w = 0;
       for (const bz of [-0.75, L + 0.75]) w = Math.max(w, Math.exp(-((x / 2.5) ** 2) - ((z - bz) / 1.3) ** 2));
@@ -2761,42 +2814,87 @@ function mkClassicCourtTex() {
     }
   });
 }
-function mkScoreboardTex() {
-  const c = document.createElement("canvas"); c.width = 1024; c.height = 368;
+function mkCanvasBoard(w, h) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
   const tex = canvasTex(c, THREE.ClampToEdgeWrapping, true);
-  return { c, g: c.getContext("2d"), tex };
+  const mat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.85 });
+  return { c, g: c.getContext("2d"), tex, mat };
 }
 function drawScoreboard() {
   if (!scoreboard) return;
   const { g, c, tex } = scoreboard, W2 = c.width, H2 = c.height;
-  g.fillStyle = "#0b3320"; g.fillRect(0, 0, W2, H2);
-  g.strokeStyle = "#d9b44a"; g.lineWidth = 10; g.strokeRect(10, 10, W2 - 20, H2 - 20);
+  g.fillStyle = "#0b1410"; g.fillRect(0, 0, W2, H2);
+  g.strokeStyle = "#1e5a3a"; g.lineWidth = 10; g.strokeRect(10, 10, W2 - 20, H2 - 20);
   g.fillStyle = "#d9b44a"; g.textAlign = "center"; g.textBaseline = "middle";
   g.font = "900 54px 'Trebuchet MS','Arial Black',sans-serif";
-  g.fillText("THE CLASSIC LAWN", W2 / 2, 62);
-  g.fillStyle = "rgba(217,180,74,0.6)"; g.fillRect(40, 102, W2 - 80, 4);
-  g.font = "700 30px 'Trebuchet MS',sans-serif"; g.fillStyle = "#cfe3d4";
-  g.textAlign = "center"; g.fillText("GAMES", 700, 132); g.fillText("POINTS", 880, 132);
-  const rows = [[p1Name(), 0], [oppName(), 1]];
-  rows.forEach(([nm, i], k) => {
+  g.fillText("LAGOON OPEN", W2 / 2, 62);
+  g.fillStyle = "rgba(217,180,74,0.5)"; g.fillRect(40, 102, W2 - 80, 4);
+  g.font = "700 30px 'Trebuchet MS',sans-serif"; g.fillStyle = "#9fb8a8";
+  g.fillText("GAMES", 700, 132); g.fillText("POINTS", 880, 132);
+  [[p1Name(), 0], [oppName(), 1]].forEach(([nm, i], k) => {
     const y = 200 + k * 108;
     g.textAlign = "left"; g.font = "900 62px 'Trebuchet MS','Arial Black',sans-serif"; g.fillStyle = "#f4f1e6";
     g.fillText(String(nm).toUpperCase().slice(0, 12), 96, y);
     if (game.server === i && game.phase !== "title") { g.fillStyle = "#e8d25a"; g.beginPath(); g.arc(60, y, 13, 0, TAU); g.fill(); }
-    g.textAlign = "center"; g.fillStyle = "#e8d25a";
+    g.textAlign = "center"; g.fillStyle = "#f2d35b";
     g.fillText(String(game.games[i]), 700, y);
     g.fillText(game.phase === "title" ? "0" : ptLabel(i), 880, y);
   });
   tex.needsUpdate = true;
 }
+function drawSpeedBoard(mph) {
+  if (!speedBoard) return;
+  const { g, c, tex } = speedBoard, W2 = c.width, H2 = c.height;
+  g.fillStyle = "#0b1410"; g.fillRect(0, 0, W2, H2);
+  g.strokeStyle = "#1e5a3a"; g.lineWidth = 8; g.strokeRect(8, 8, W2 - 16, H2 - 16);
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "700 28px 'Trebuchet MS',sans-serif"; g.fillStyle = "#9fb8a8"; g.fillText("SERVE SPEED", W2 / 2, 42);
+  g.font = "900 92px 'Trebuchet MS','Arial Black',sans-serif"; g.fillStyle = "#f2d35b";
+  g.fillText(mph ? `${Math.round(mph)} mph` : "— mph", W2 / 2, 122);
+  tex.needsUpdate = true;
+}
+function drawClock() {
+  if (!clockFace) return;
+  const { g, c, tex } = clockFace, S = c.width, r = S / 2 - 6, now = new Date();
+  g.clearRect(0, 0, S, S);
+  g.fillStyle = "#1a3d2a"; g.beginPath(); g.arc(S / 2, S / 2, r + 4, 0, TAU); g.fill();
+  g.fillStyle = "#f6f3ea"; g.beginPath(); g.arc(S / 2, S / 2, r - 10, 0, TAU); g.fill();
+  g.strokeStyle = "#1b1b1b"; g.lineCap = "round";
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * TAU; g.lineWidth = i % 3 ? 4 : 8;
+    g.beginPath(); g.moveTo(S / 2 + Math.sin(a) * (r - 22), S / 2 - Math.cos(a) * (r - 22)); g.lineTo(S / 2 + Math.sin(a) * (r - 40), S / 2 - Math.cos(a) * (r - 40)); g.stroke();
+  }
+  const hand = (a, len, w) => { g.lineWidth = w; g.beginPath(); g.moveTo(S / 2, S / 2); g.lineTo(S / 2 + Math.sin(a) * len, S / 2 - Math.cos(a) * len); g.stroke(); };
+  hand(((now.getHours() % 12) + now.getMinutes() / 60) / 12 * TAU, r * 0.5, 10);
+  hand(now.getMinutes() / 60 * TAU, r * 0.75, 7);
+  tex.needsUpdate = true;
+  clockFace.minute = now.getMinutes();
+}
+// Generic tournament crest: crossed rackets and a ball (the game's own "Lagoon Open" mark)
+function mkCrestTex() {
+  const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.strokeStyle = "#d8c27a"; g.lineWidth = 7; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 8, 0, TAU); g.stroke();
+  g.lineWidth = 2.5; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 20, 0, TAU); g.stroke();
+  for (const s of [-1, 1]) {
+    g.save(); g.translate(S / 2, S / 2); g.rotate(s * 0.62);
+    g.lineWidth = 6; g.beginPath(); g.ellipse(0, -34, 26, 36, 0, 0, TAU); g.stroke();
+    g.lineWidth = 9; g.beginPath(); g.moveTo(0, 2); g.lineTo(0, 70); g.stroke();
+    g.restore();
+  }
+  g.fillStyle = "#e9e3c8"; g.beginPath(); g.arc(S / 2, S / 2 + 50, 13, 0, TAU); g.fill();
+  g.font = "900 19px 'Trebuchet MS',sans-serif"; g.fillStyle = "#d8c27a"; g.textAlign = "center"; g.fillText("LAGOON OPEN", S / 2, S - 44);
+  return canvasTex(c, THREE.ClampToEdgeWrapping, true);
+}
 function buildClassicVenue() {
   const grp = new THREE.Group(); tennisWorld.add(grp);
   floorMesh(mkClassicCourtTex(), buildFloorGeo(CLASSIC.x0, CLASSIC.x1, CLASSIC.z0, CLASSIC.z1), grp, 0.55);
   const S = new MeshBuilder();   // big structures: receive shadows only (a low sun would put the whole court in shade)
-  const P = new MeshBuilder();   // courtside furniture: casts shadows
-  const wallG = [0.035, 0.15, 0.08], wallTop = [0.05, 0.2, 0.11], seatG = [0.07, 0.27, 0.15], conc = [0.42, 0.44, 0.40];
-  const trim = [0.92, 0.9, 0.84], purple = [0.36, 0.18, 0.44], dark = [0.03, 0.09, 0.05];
-  // Outfield grass to the horizon
+  const P = new MeshBuilder();   // courtside furniture & people: cast shadows
+  const T = new MeshBuilder();   // open roof trusses: cast a soft striped shadow
+  const wallG = [0.035, 0.15, 0.08], wallTop = [0.05, 0.2, 0.11], seatG = [0.07, 0.27, 0.15], conc = [0.42, 0.44, 0.40], conc2 = [0.38, 0.4, 0.37];
+  const trim = [0.92, 0.9, 0.84], purple = [0.36, 0.18, 0.44], dark = [0.03, 0.09, 0.05], steel = [0.82, 0.84, 0.86], roofUnder = [0.1, 0.13, 0.12];
+  const ROOF_Y = 14.6;
   addQuad(S, [-320, -0.01, -320], [-320, -0.01, 340], [320, -0.01, 340], [320, -0.01, -320], [0, 1, 0], [0.07, 0.17, 0.05]);
   // Low side walls in front of the courtside crowd, tall back screens at each end (with ivy)
   for (const sx of [-1, 1]) {
@@ -2808,141 +2906,174 @@ function buildClassicVenue() {
     S.addBox(0, 1.1, ez + dir * 0.05, 10.05, 1.1, 0.05, wallG);
     S.addBox(0, 2.22, ez + dir * 0.05, 10.1, 0.03, 0.08, wallTop);
     for (let i = 0; i < 40; i++) for (let j = 0; j < 5; j++) {
-      const k = i * 7 + j, cov = ihash(k, ez > 0 ? 3 : 4);
-      if (cov < 0.35) continue;
+      const k = i * 7 + j;
+      if (Math.abs(-9.75 + i * 0.5) < 6.2 || ihash(k, ez > 0 ? 3 : 4) < 0.35) continue; // ivy at the ends, plain panel in the middle
       const sh = 0.6 + ihash(k, 8) * 0.6;
-      S.addBox(-9.75 + i * 0.5 + (ihash(k, 9) - 0.5) * 0.2, 0.25 + j * 0.42 + ihash(k, 10) * 0.15, ez - dir * 0.012, 0.28, 0.22, 0.012,
-        [0.05 * sh, 0.2 * sh, 0.06 * sh]);
+      S.addBox(-9.75 + i * 0.5 + (ihash(k, 9) - 0.5) * 0.2, 0.25 + j * 0.42 + ihash(k, 10) * 0.15, ez - dir * 0.012, 0.28, 0.22, 0.012, [0.05 * sh, 0.2 * sh, 0.06 * sh]);
     }
   }
-  // Lower side stands: the animated crowd's three rows (same seats as the pier) plus three more rows of static fans
-  const LZ0 = 1.3, LZ1 = 22.5, lowRows = 6;
+  // Lower side stands: the animated crowd's three rows plus three static rows, running the full length
+  const LZ0 = -5.4, LZ1 = 29.2;
   let fan = 0;
   for (const sx of [-1, 1]) {
-    for (let r = 0; r < lowRows; r++) {
+    for (let r = 0; r < 6; r++) {
       const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
-      S.addBox(sx * x, (y - 0.04) / 2, (LZ0 + LZ1) / 2, 0.3, (y - 0.04) / 2, (LZ1 - LZ0) / 2, conc);
+      S.addBox(sx * x, (y - 0.04) / 2, (LZ0 + LZ1) / 2, 0.3, (y - 0.04) / 2, (LZ1 - LZ0) / 2, r & 1 ? conc : conc2);
       S.addBox(sx * x, y - 0.02, (LZ0 + LZ1) / 2, 0.22, 0.025, (LZ1 - LZ0) / 2, seatG);
       for (const ez of [LZ0 - 0.05, LZ1 + 0.05]) S.addBox(sx * x, (y + 0.4) / 2, ez, 0.3, (y + 0.4) / 2, 0.05, wallG);
       const step = r < 3 ? 0.66 : 0.62;
       for (let z = LZ0 + 0.35; z < LZ1 - 0.3; z += step) {
         if (r < 3) { const k = (z - 3.8) / 1.32; if (z > 3.4 && z < 18.7 && Math.abs(k - Math.round(k)) < 0.3) continue; } // animated fans sit here
-        if (ihash(fan, 31) < 0.8) addFan(S, sx * x, y, z, true, fan);
+        if (Math.abs(z - NET) < 0.5 && r < 2) continue; // aisle by the umpire
+        if (ihash(fan, 31) < 0.86) addFan(S, sx * x, y, z, true, fan);
         fan++;
       }
     }
     S.addBox(sx * 13.82, 2.0, (LZ0 + LZ1) / 2, 0.08, 2.0, (LZ1 - LZ0) / 2 + 0.1, wallG);
-    // Upper tier, roof and floodlights
-    const UZ0 = -5.2, UZ1 = 29.0;
+    // Upper tier
+    const UZ0 = -5.4, UZ1 = 29.2;
     S.addBox(sx * 15.3, 2.1, (UZ0 + UZ1) / 2, 0.12, 2.1, (UZ1 - UZ0) / 2, wallG);
     S.addBox(sx * 15.22, 4.05, (UZ0 + UZ1) / 2, 0.06, 0.06, (UZ1 - UZ0) / 2, trim);
     for (let r = 0; r < 12; r++) {
       const x = 15.6 + r * 0.72, y = 4.2 + r * 0.52;
-      S.addBox(sx * x, y / 2, (UZ0 + UZ1) / 2, 0.36, y / 2, (UZ1 - UZ0) / 2, r & 1 ? conc : [0.38, 0.4, 0.37]);
+      S.addBox(sx * x, y / 2, (UZ0 + UZ1) / 2, 0.36, y / 2, (UZ1 - UZ0) / 2, r & 1 ? conc : conc2);
       S.addBox(sx * (x - 0.05), y + 0.02, (UZ0 + UZ1) / 2, 0.24, 0.03, (UZ1 - UZ0) / 2, seatG);
-      for (let z = UZ0 + 0.4; z < UZ1 - 0.3; z += 0.62) { if (ihash(fan, 31) < 0.82) addFan(S, sx * x, y, z, true, fan); fan++; }
+      for (let z = UZ0 + 0.4; z < UZ1 - 0.3; z += 0.62) { if (ihash(fan, 31) < 0.86) addFan(S, sx * x, y, z, true, fan); fan++; }
     }
-    S.addBox(sx * 19.9, 11.75, (UZ0 + UZ1) / 2, 5.0, 0.16, (UZ1 - UZ0) / 2 + 1.2, wallG);
-    S.addBox(sx * 14.92, 11.55, (UZ0 + UZ1) / 2, 0.06, 0.32, (UZ1 - UZ0) / 2 + 1.2, trim);
-    for (let z = UZ0; z <= UZ1 + 0.1; z += (UZ1 - UZ0) / 5) S.addBox(sx * 15.25, 7.9, z, 0.08, 3.7, 0.08, trim);
+    // Roof over the side: dark underside, white fascia, columns
+    S.addBox(sx * 20.2, ROOF_Y + 0.2, (UZ0 + UZ1) / 2, 5.4, 0.2, (UZ1 - UZ0) / 2 + 1.4, roofUnder);
+    S.addBox(sx * 14.92, ROOF_Y + 0.1, (UZ0 + UZ1) / 2, 0.08, 0.5, (UZ1 - UZ0) / 2 + 1.4, steel);
+    S.addBox(sx * 20.2, ROOF_Y - 0.6, (UZ0 + UZ1) / 2, 5.3, 0.6, (UZ1 - UZ0) / 2 + 1.3, roofUnder);
+    for (let z = UZ0; z <= UZ1 + 0.1; z += (UZ1 - UZ0) / 5) S.addBox(sx * 15.25, (4.2 + ROOF_Y) / 2, z, 0.09, (ROOF_Y - 4.2) / 2, 0.09, steel);
   }
-  // End stands (far end in view behind the rival, near end behind the camera)
+  // End stands, full width (they also close the corners); a players' box in the middle of the far one
+  const boxShirts = [[0.1, 0.12, 0.2], [0.16, 0.16, 0.18], [0.93, 0.92, 0.88], [0.32, 0.22, 0.18], [0.12, 0.2, 0.32]];
   for (const [z0, dir, rows] of [[L + 7.5, 1, 14], [-8.4, -1, 10]]) {
+    const rise = dir > 0 ? 0.5 : 0.42;
     for (let r = 0; r < rows; r++) {
-      const z = z0 + dir * r * 0.75, y = 1.9 + r * (dir > 0 ? 0.5 : 0.42);
-      S.addBox(0, y / 2, z, 15.6, y / 2, 0.38, r & 1 ? conc : [0.38, 0.4, 0.37]);
-      S.addBox(0, y + 0.02, z - dir * 0.05, 15.4, 0.03, 0.24, seatG);
-      for (let x = -15.0; x <= 15.01; x += 0.62) { if (ihash(fan, 31) < 0.82) addFan(S, x, y, z, false, fan); fan++; }
+      const z = z0 + dir * r * 0.75, y = 1.9 + r * rise;
+      S.addBox(0, y / 2, z, 24.6, y / 2, 0.38, r & 1 ? conc : conc2);
+      S.addBox(0, y + 0.02, z - dir * 0.05, 24.4, 0.03, 0.24, seatG);
+      for (let x = -24.0; x <= 24.01; x += 0.62) {
+        const inBox = dir > 0 && r < 4 && Math.abs(x) < 4.0;
+        if (Math.abs(x) < 0.4 && !inBox) continue; // stairway
+        if (inBox || ihash(fan, 31) < 0.86) addFan(S, x, y, z, false, fan, inBox ? boxShirts : FAN_SHIRTS);
+        fan++;
+      }
     }
-    const zb = z0 + dir * rows * 0.75, yt = 1.9 + rows * (dir > 0 ? 0.5 : 0.42);
-    S.addBox(0, (yt + 1.2) / 2, zb, 15.8, (yt + 1.2) / 2, 0.12, wallG);
-    for (const sx of [-1, 1]) S.addBox(sx * 15.75, (yt + 1.2) / 2, (z0 + zb) / 2, 0.12, (yt + 1.2) / 2, Math.abs(zb - z0) / 2, wallG);
-    if (dir > 0) { // scoreboard frame on top of the far stand
-      S.addBox(0, yt + 3.4, zb - 0.1, 5.4, 2.2, 0.18, dark);
-      for (const sx of [-4.2, 4.2]) S.addBox(sx, yt + 0.6, zb, 0.12, 1.2, 0.12, dark);
+    const zb = z0 + dir * rows * 0.75, yt = 1.9 + rows * rise;
+    S.addBox(0, (yt + 1.2) / 2, zb, 24.8, (yt + 1.2) / 2, 0.12, wallG);
+    S.addBox(0, ROOF_Y + 0.2, (z0 + zb) / 2 + dir * 0.6, 25.6, 0.2, Math.abs(zb - z0) / 2 + 1.4, roofUnder);
+    S.addBox(0, ROOF_Y + 0.1, z0 - dir * 0.75, 25.6, 0.5, 0.08, steel);
+    S.addBox(0, ROOF_Y - 0.6, (z0 + zb) / 2 + dir * 0.6, 25.5, 0.6, Math.abs(zb - z0) / 2 + 1.3, roofUnder);
+    for (const sx of [-1, 1]) S.addBox(sx * 24.75, (yt + 1.2) / 2, (z0 + zb) / 2, 0.12, (yt + 1.2) / 2, Math.abs(zb - z0) / 2, wallG);
+    if (dir > 0) {
+      // Players' box: wooden fascia and green upholstered seats
+      S.addBox(0, 1.75, z0 - 0.42, 4.3, 0.2, 0.05, [0.42, 0.27, 0.14]);
+      for (const sx of [-1, 1]) S.addBox(sx * 4.3, 2.4, z0 + 1.1, 0.05, 0.85, 1.55, [0.42, 0.27, 0.14]);
+      S.addBox(0, yt + 3.4, zb - 0.1, 5.4, 2.2, 0.18, dark); // big scoreboard frame (under the roof edge)
     }
   }
-  // Courtside: umpire's chair, player benches with purple towels, line judge chairs, flower boxes
+  // Open retractable-roof frame: arched white trusses spanning the court, with lamps along the bottom chords
+  const TZ = [-4.5, 1.8, 8.1, 14.4, 20.7, 27.0, 33.3];
+  for (const tz of TZ) {
+    const N = 10, X0 = -15.8, span = 31.6;
+    const top = i => { const x = X0 + span * i / N; return [x, ROOF_Y + 1.0 + 2.6 * (1 - (x / 15.8) ** 2)]; };
+    for (let i = 0; i < N; i++) {
+      const [xa, ya] = top(i), [xb, yb] = top(i + 1);
+      addBeam(T, xa, ya, tz, xb, yb, tz, 0.11, steel);
+      addBeam(T, xa, ROOF_Y + 0.5, tz, xb, ROOF_Y + 0.5, tz, 0.08, steel);
+      addBeam(T, xa, ROOF_Y + 0.5, tz, xa, ya, tz, 0.05, steel);
+      addBeam(T, xa, ROOF_Y + 0.5, tz, xb, yb, tz, 0.045, steel);
+    }
+  }
+  for (const [x, yo] of [[-8, 1.95], [0, 2.6], [8, 1.95]]) addBeam(T, x, ROOF_Y + 1.0 + yo, TZ[0], x, ROOF_Y + 1.0 + yo, TZ[TZ.length - 1], 0.07, steel);
+  // Courtside: umpire in the chair, players' benches with bags, line judges, ball kids, flower boxes
+  const official = { shirt: [0.12, 0.16, 0.3], sleeve: [0.12, 0.16, 0.3], legs: [0.82, 0.8, 0.72], skin: [0.88, 0.66, 0.5], shoes: [0.15, 0.1, 0.08] };
+  const kid = { shirt: [0.1, 0.16, 0.36], legs: [0.1, 0.16, 0.36], skin: [0.76, 0.5, 0.32], cap: [0.1, 0.16, 0.36] };
+  const kid2 = { ...kid, skin: [0.55, 0.32, 0.18] };
   addUmpireChair(P, -7.35, NET, [0.06, 0.2, 0.12], seatG, [0.06, 0.22, 0.12]);
+  addFigure(P, -7.35, 1.69, NET, "+x", "sit", { ...official, cap: [0.94, 0.94, 0.9] });
   for (const bz of [NET - 2.6, NET + 2.4]) {
     addBench(P, 7.55, bz, seatG, dark);
     P.addBox(7.55, 0.5, bz + 0.3, 0.2, 0.02, 0.18, purple); P.addBox(7.55, 0.5, bz - 0.4, 0.2, 0.02, 0.18, trim);
     P.addCyl(7.3, 0, bz - 0.2, 0.18, 0.18, 0, 0.55, 12, [0.08, 0.28, 0.16]);
+    P.addBox(8.3, 0.2, bz + 0.2, 0.22, 0.2, 0.5, bz > NET ? [0.9, 0.9, 0.88] : [0.12, 0.12, 0.14]); // kit bag
   }
-  for (const [lx, lz] of [[-7.0, -4.2], [7.0, -4.2], [-7.0, L + 4.2], [7.0, L + 4.2]]) {
+  for (const [lx, lz, f] of [[-7.0, -4.2, "+x"], [7.0, -4.2, "-x"], [-7.0, L + 4.2, "+x"], [7.0, L + 4.2, "-x"]]) {
     P.addBox(lx, 0.45, lz, 0.22, 0.03, 0.22, seatG); P.addBox(lx, 0.22, lz, 0.18, 0.22, 0.18, dark);
-    P.addBox(lx + Math.sign(lx) * 0.2, 0.75, lz, 0.03, 0.3, 0.22, seatG);
+    P.addBox(lx - (f === "+x" ? 0.2 : -0.2), 0.75, lz, 0.03, 0.3, 0.22, seatG);
+    addFigure(P, lx, 0.48, lz, f, "sit", { ...official, shirt: [0.9, 0.88, 0.8], sleeve: [0.9, 0.88, 0.8], legs: [0.12, 0.16, 0.3] });
   }
+  addFigure(P, -6.75, 0, NET + 0.7, "+x", "crouch", kid); addFigure(P, 6.75, 0, NET - 0.7, "-x", "crouch", kid2);
+  for (const [bx, bz, f] of [[-3.4, -5.9, "+z"], [3.4, -5.9, "+z"], [-3.4, L + 5.9, "-z"], [3.4, L + 5.9, "-z"]]) addFigure(P, bx, 0, bz, f, "stand", (bx > 0) ? kid2 : kid);
   const flowers = [[0.62, 0.36, 0.78], [0.95, 0.95, 0.96], [0.78, 0.3, 0.6], [0.5, 0.5, 0.9]];
   for (const [fx, fz] of [[-9.3, -6.15], [9.3, -6.15], [-9.3, L + 6.15], [9.3, L + 6.15], [-9.55, NET - 4], [9.55, NET + 4]]) {
     P.addBox(fx, 0.25, fz, 0.42, 0.25, 0.3, wallG);
     for (let k = 0; k < 9; k++) P.addSphere(fx + (ihash(k, fx * 7) - 0.5) * 0.7, 0.55 + ihash(k, 3) * 0.12, fz + (ihash(k, fz * 3) - 0.5) * 0.45,
       0.12, 0.1, 0.12, 8, 6, flowers[Math.floor(ihash(k, fx + fz) * flowers.length)]);
   }
+  // Clock panel above the far screen, frames for the corner boards
+  for (const bx of [-12.6, 12.6]) S.addBox(bx, 3.3, L + 7.16, 1.9, 0.75, 0.05, dark);
+  S.addBox(2.9, 2.85, L + 6.72, 0.62, 0.62, 0.06, dark);
   // Trees beyond the stadium
   const leaf = [[0.08, 0.2, 0.06], [0.1, 0.24, 0.07], [0.06, 0.16, 0.05]];
   for (let i = 0; i < 46; i++) {
-    const a = (i / 46) * TAU + ihash(i, 1) * 0.1, r = 52 + ihash(i, 2) * 26;
-    addTree(S, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.0 + ihash(i, 3) * 0.9, i, leaf);
+    const a = (i / 46) * TAU + ihash(i, 1) * 0.1, r = 56 + ihash(i, 2) * 26;
+    addTree(S, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.2 + ihash(i, 3) * 0.9, i, leaf);
   }
   addMesh(S.build(), vcMat(0.86), grp, false, true);
   addMesh(P.build(), vcMat(0.7), grp, true, true);
-  // Floodlight lamps under the roof edge (glow with the lighting preset)
+  addMesh(T.build(), vcMat(0.45, { metalness: 0.3 }), grp, true, false);
+  // Floodlights under the roof edges and lamp pods on the trusses (glow with the lighting preset)
   for (const sx of [-1, 1]) for (let z = -3.5; z <= 27.5; z += 3.1) {
-    const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(sx * 14.98, 11.18, z); m.scale.set(0.12, 0.22, 0.75);
+    const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(sx * 14.95, ROOF_Y - 0.55, z); m.scale.set(0.14, 0.24, 0.8);
   }
-  // Live scoreboard
-  scoreboard = mkScoreboardTex();
-  scoreboard.mat = new THREE.MeshStandardMaterial({ map: scoreboard.tex, emissiveMap: scoreboard.tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.85 });
-  const sb = addMesh(new THREE.PlaneGeometry(10.0, 3.6), scoreboard.mat, grp, false, false);
-  sb.position.set(0, 1.9 + 14 * 0.5 + 3.4, L + 7.5 + 14 * 0.75 - 0.32); sb.rotation.y = Math.PI;
-  drawScoreboard();
+  for (const tz of TZ) for (let x = -12; x <= 12.1; x += 4) {
+    const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(x, ROOF_Y + 0.36, tz); m.scale.set(0.3, 0.14, 0.3);
+  }
+  // Boards: main scoreboard over the far stand, a scoreboard and a serve-speed board at the far corners, crests and a clock
+  scoreboard = mkCanvasBoard(1024, 368);
+  planeMesh(10.0, 3.6, scoreboard.mat, grp, 0, 1.9 + 14 * 0.5 + 3.4, L + 7.5 + 14 * 0.75 - 0.32, Math.PI);
+  planeMesh(3.6, 1.3, scoreboard.mat, grp, 12.6, 3.3, L + 7.08, Math.PI);
+  speedBoard = mkCanvasBoard(512, 192);
+  planeMesh(3.4, 1.27, speedBoard.mat, grp, -12.6, 3.3, L + 7.08, Math.PI);
+  const crest = new THREE.MeshStandardMaterial({ map: mkCrestTex(), transparent: true, roughness: 0.8, emissive: 0xffffff, emissiveIntensity: 0.06 });
+  crest.emissiveMap = crest.map;
+  for (const cx of [-4.6, 4.6]) planeMesh(1.25, 1.25, crest, grp, cx, 1.25, L + 6.5, Math.PI);
+  for (const cx of [-4.6, 4.6]) planeMesh(1.25, 1.25, crest, grp, cx, 1.25, -6.5, 0);
+  clockFace = mkCanvasBoard(256, 256);
+  clockFace.mat.transparent = true;
+  planeMesh(1.1, 1.1, clockFace.mat, grp, 2.9, 2.85, L + 6.64, Math.PI);
+  drawScoreboard(); drawSpeedBoard(0); drawClock();
   return grp;
 }
 
-// ---------- CITY COURTS: hard court, chain-link fence, practice wall, streets and skyline ----------
-const CITY = { x0: -12.6, x1: 12.6, z0: -12.0, z1: L + 8.0 };
+// ---------- CITY ROOFTOP: podium-roof hard court with planters, pergola, glass tower and a river skyline ----------
+const CITY = { x0: -12.0, x1: 12.0, z0: -9.6, z1: L + 7.6 }, CITY_Y = -12; // street level far below the terrace
 function mkCityCourtTex() {
   return mkSurfaceTex({
-    ...CITY, SW: 1024, SH: 2048, normalK: 0.45, lineRough: 0.5, lineCol: [238, 238, 230],
+    ...CITY, SW: 1024, SH: 2048, normalK: 0.45, lineRough: 0.5, lineCol: [240, 240, 234],
     surf(x, z, inPlay, px, py, out) {
-      const base = inPlay ? [40, 86, 150] : [44, 112, 84];
-      const fine = (ihash(px, py) - 0.5) * 9;
-      const mott = (vnoise2(x * 0.6, z * 0.6) - 0.5) * 14 + (vnoise2(x * 3, z * 3) - 0.5) * 6;
-      const fade = smoothstep(0.55, 0.9, vnoise2(x * 0.22 + 3, z * 0.22 + 9)) * 0.22;   // sun-bleached patches
-      out[0] = lerp(base[0] + fine + mott, 168, fade); out[1] = lerp(base[1] + fine + mott, 172, fade); out[2] = lerp(base[2] + fine + mott, 166, fade);
-      out[3] = 0.66 + fade * 0.2; out[4] = fine * 0.03 + (vnoise2(x * 22, z * 22) - 0.5) * 0.5;
-    },
-    lineWear(x, z) { return 0.8 + 0.2 * vnoise2(x * 3.1, z * 3.1); },
-    decorate(g, toPx, sx, sz) {
-      // Cracks and patched repairs
-      g.lineCap = "round";
-      for (let i = 0; i < 18; i++) {
-        let x = (ihash(i, 1) - 0.5) * 24, z = -11 + ihash(i, 2) * (L + 18), a = ihash(i, 3) * TAU;
-        g.strokeStyle = `rgba(16,22,26,${0.35 + ihash(i, 4) * 0.25})`; g.lineWidth = 1.2 + ihash(i, 5) * 1.2;
-        g.beginPath(); g.moveTo(...toPx(x, z));
-        for (let k = 0; k < 14; k++) { a += (ihash(i, k + 9) - 0.5) * 1.3; x += Math.cos(a) * 0.45; z += Math.sin(a) * 0.45; g.lineTo(...toPx(x, z)); }
-        g.stroke();
-      }
-      for (let i = 0; i < 6; i++) {
-        const [cx, cy] = toPx((ihash(i, 41) - 0.5) * 20, -10 + ihash(i, 42) * (L + 14));
-        g.fillStyle = `rgba(30,36,40,${0.12 + ihash(i, 43) * 0.1})`;
-        g.fillRect(cx, cy, (0.8 + ihash(i, 44) * 1.6) * sx, (0.6 + ihash(i, 45) * 1.2) * sz);
-      }
-      // Painted court name behind each baseline
-      g.font = `900 ${Math.round(0.95 * sz)}px 'Arial Black','Trebuchet MS',sans-serif`;
-      g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "rgba(240,240,232,0.55)";
-      const [nx, ny] = toPx(0, -3.0), [fx, fy] = toPx(0, L + 3.0);
-      g.save(); g.translate(nx, ny); g.scale(-1, 1); g.fillText("CITY COURTS", 0, 0); g.restore();
-      g.save(); g.translate(fx, fy); g.scale(-1, -1); g.fillText("CITY COURTS", 0, 0); g.restore();
+      const base = inPlay ? [34, 66, 132] : [58, 112, 74];
+      const fine = (ihash(px, py) - 0.5) * 7;
+      const mott = (vnoise2(x * 0.6, z * 0.6) - 0.5) * 7 + (vnoise2(x * 3, z * 3) - 0.5) * 4;
+      const edge = Math.max(Math.abs(x) - 11.85, Math.max(-9.45 - z, z - (L + 7.45)));
+      let r = base[0] + fine + mott, gr = base[1] + fine + mott, b = base[2] + fine + mott;
+      if (edge > 0) { r = 228; gr = 228; b = 222; } // white edge stripe around the surface
+      out[0] = r; out[1] = gr; out[2] = b; out[3] = 0.62; out[4] = fine * 0.03 + (vnoise2(x * 22, z * 22) - 0.5) * 0.5;
     }
   });
 }
-function mkChainTex() {
-  const S = 64, c = document.createElement("canvas"); c.width = c.height = S;
+function mkPaverTex() {
+  const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
   const g = c.getContext("2d");
-  g.strokeStyle = "rgba(255,255,255,1)"; g.lineWidth = 4;
-  g.beginPath(); g.moveTo(0, 0); g.lineTo(S, S); g.moveTo(S, 0); g.lineTo(0, S); g.stroke();
+  g.fillStyle = "#8d8679"; g.fillRect(0, 0, S, S);
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 2; i++) {
+    const v = 196 + Math.floor(ihash(i, j + 40) * 22) - 11;
+    g.fillStyle = `rgb(${v},${v - 8},${v - 22})`; g.fillRect(i * 128 + 2, j * 64 + 2, 124, 60);
+    for (let k = 0; k < 140; k++) { const w = v - 20 + ihash(k, i * 9 + j) * 30; g.fillStyle = `rgba(${w},${w - 8},${w - 22},0.5)`; g.fillRect(i * 128 + 2 + ihash(k, 1 + i) * 122, j * 64 + 2 + ihash(k, 2 + j) * 58, 2, 2); }
+  }
   return canvasTex(c, THREE.RepeatWrapping, true);
 }
 function mkWindowTex() {
@@ -2958,165 +3089,202 @@ function mkWindowTex() {
   }
   return { map: canvasTex(a, THREE.RepeatWrapping, true), lit: canvasTex(e, THREE.RepeatWrapping, true) };
 }
-function mkGraffitiTex() {
-  const c = document.createElement("canvas"); c.width = 1024; c.height = 272;
+// Curtain-wall glass: vertical mullions and floor spandrels over a pale tint (reflections come from the sky map)
+function mkGlassTex() {
+  const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
   const g = c.getContext("2d");
-  g.fillStyle = "#8d8b85"; g.fillRect(0, 0, 1024, 272);
-  for (let i = 0; i < 6000; i++) { const v = 110 + ihash(i, 1) * 50; g.fillStyle = `rgba(${v},${v},${v - 4},0.35)`; g.fillRect(ihash(i, 2) * 1024, ihash(i, 3) * 272, 2, 2); }
-  g.fillStyle = "rgba(40,40,40,0.25)"; for (let x = 128; x < 1024; x += 128) g.fillRect(x, 0, 3, 272);
-  const pal = ["#ff3d7f", "#ffb627", "#2ec4b6", "#7b5cff", "#38d66b", "#ff6b35", "#3a86ff"];
-  for (let i = 0; i < 26; i++) {
-    const x = ihash(i, 11) * 1024, y = 40 + ihash(i, 12) * 200, r = 40 + ihash(i, 13) * 90, col = pal[i % pal.length];
-    const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(0.6, col + "aa"); gr.addColorStop(1, col + "00");
-    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
-  }
-  for (let i = 0; i < 40; i++) { g.fillStyle = pal[i % pal.length] + "cc"; g.fillRect(ihash(i, 21) * 1024, 150 + ihash(i, 22) * 60, 3, 20 + ihash(i, 23) * 60); }
-  g.font = "900 128px 'Arial Black','Impact',sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
-  g.lineWidth = 26; g.strokeStyle = "#141414"; g.strokeText("CITY COURTS", 512, 104);
-  g.lineWidth = 11; g.strokeStyle = "#ffffff"; g.strokeText("CITY COURTS", 512, 104);
-  const tg = g.createLinearGradient(0, 50, 0, 160); tg.addColorStop(0, "#ffdd33"); tg.addColorStop(0.5, "#ff5a36"); tg.addColorStop(1, "#d6246e");
-  g.fillStyle = tg; g.fillText("CITY COURTS", 512, 104);
-  g.strokeStyle = "rgba(20,20,20,0.8)"; g.lineWidth = 3;
-  for (let i = 0; i < 9; i++) {
-    const x = ihash(i, 31) * 980 + 20, y = 200 + ihash(i, 32) * 50;
-    g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + 20, y - 30, x + 40, y + 30, x + 70, y - 10); g.stroke();
-  }
-  g.fillStyle = "rgba(250,250,245,0.92)"; g.fillRect(0, 192, 1024, 6); // net-height practice line (0.91 m)
-  return canvasTex(c, THREE.ClampToEdgeWrapping, true);
+  g.fillStyle = "#9fb4c4"; g.fillRect(0, 0, S, S);
+  for (let j = 0; j < 8; j++) { g.fillStyle = "#5a6670"; g.fillRect(0, j * 32, S, 6); }
+  for (let i = 0; i < 8; i++) { g.fillStyle = "#3d464e"; g.fillRect(i * 32, 0, 3, S); }
+  return canvasTex(c, THREE.RepeatWrapping, true);
 }
 // Box with window UVs on the walls (8 x 8 windows per texture tile, 3 m x 3.5 m each) and a plain roof
-function addBuilding(b, cx, cz, hw, hd, h, col, seed) {
+function addBuilding(b, cx, cz, hw, hd, h, col, seed, y0 = 0) {
   const uo = Math.floor(ihash(seed, 1) * 8) / 8, vo = Math.floor(ihash(seed, 2) * 8) / 8;
   const corners = [[cx - hw, cz - hd], [cx + hw, cz - hd], [cx + hw, cz + hd], [cx - hw, cz + hd]];
   for (let k = 0; k < 4; k++) {
     const [ax, az] = corners[k], [bx, bz] = corners[(k + 1) % 4];
     const len = Math.hypot(bx - ax, bz - az), nx = (bz - az) / len, nz = -(bx - ax) / len;
     const u1 = uo + len / 24, v1 = vo + h / 28;
-    addQuad(b, [bx, 0, bz], [ax, 0, az], [ax, h, az], [bx, h, bz], [nx, 0, nz], col, [[uo, vo], [u1, vo], [u1, v1], [uo, v1]]);
+    addQuad(b, [bx, y0, bz], [ax, y0, az], [ax, y0 + h, az], [bx, y0 + h, bz], [nx, 0, nz], col, [[uo, vo], [u1, vo], [u1, v1], [uo, v1]]);
   }
   const rc = [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55], ru = [[0.002, 0.002], [0.002, 0.002], [0.002, 0.002], [0.002, 0.002]];
-  addQuad(b, [cx - hw, h, cz - hd], [cx - hw, h, cz + hd], [cx + hw, h, cz + hd], [cx + hw, h, cz - hd], [0, 1, 0], rc, ru);
+  addQuad(b, [cx - hw, y0 + h, cz - hd], [cx - hw, y0 + h, cz + hd], [cx + hw, y0 + h, cz + hd], [cx + hw, y0 + h, cz - hd], [0, 1, 0], rc, ru);
 }
-let cityWinMat = null;
+// Planter with ornamental grasses and lavender (long side along x or z)
+function addPlanter(b, cx, cz, hx, hz, seed) {
+  const stone = [0.46, 0.46, 0.44], soil = [0.16, 0.11, 0.07];
+  b.addBox(cx, 0.36, cz, hx, 0.36, hz, stone);
+  b.addBox(cx, 0.73, cz, hx - 0.06, 0.01, hz - 0.06, soil);
+  const along = hx > hz, len = (along ? hx : hz) * 2 - 0.4, wide = (along ? hz : hx) * 2 - 0.3;
+  const grass = [[0.74, 0.7, 0.48], [0.62, 0.64, 0.4], [0.8, 0.76, 0.56]], green = [[0.24, 0.42, 0.18], [0.3, 0.48, 0.2]];
+  const lav = [[0.52, 0.42, 0.78], [0.6, 0.48, 0.84], [0.46, 0.36, 0.7]];
+  let i = seed * 997;
+  for (let t = 0; t < len; t += 0.42) for (let w = 0; w < wide; w += 0.42) {
+    i++;
+    const a = -len / 2 + t + (ihash(i, 1) - 0.5) * 0.2, c = -wide / 2 + w + 0.2 + (ihash(i, 2) - 0.5) * 0.15;
+    const px = cx + (along ? a : c), pz = cz + (along ? c : a), kind = ihash(i, 3);
+    if (kind < 0.42) { // ornamental grass clump with feathery plumes
+      b.addCyl(px, 0.72, pz, 0.24, 0.02, 0, 0.55 + ihash(i, 4) * 0.25, 7, green[Math.floor(ihash(i, 5) * 2)], false);
+      for (let k = 0; k < 3; k++) { const an = ihash(i, k + 6) * TAU; b.addCyl(px + Math.cos(an) * 0.12, 0.72, pz + Math.sin(an) * 0.12, 0.05, 0.0, 0.5, 1.15 + ihash(i, k + 9) * 0.25, 5, grass[k], false); }
+    } else if (kind < 0.85) { // lavender
+      b.addSphere(px, 0.9, pz, 0.24, 0.17, 0.24, 7, 5, green[1]);
+      for (let k = 0; k < 4; k++) { const an = ihash(i, k + 12) * TAU, rr = 0.06 + ihash(i, k + 16) * 0.12; b.addBox(px + Math.cos(an) * rr, 1.12 + ihash(i, k + 20) * 0.1, pz + Math.sin(an) * rr, 0.025, 0.09, 0.025, lav[k % 3]); }
+    } else b.addSphere(px, 0.88, pz, 0.28, 0.2, 0.28, 7, 5, green[0]); // low shrub
+  }
+}
+let cityWinMat = null, cityGlassMat = null;
 function buildCityVenue() {
   const grp = new THREE.Group(); tennisWorld.add(grp);
   floorMesh(mkCityCourtTex(), buildFloorGeo(CITY.x0, CITY.x1, CITY.z0, CITY.z1), grp, 0.5);
-  const S = new MeshBuilder(), P = new MeshBuilder(), F = new MeshBuilder(), B = new MeshBuilder();
-  const metal = [0.55, 0.57, 0.6], darkMetal = [0.16, 0.18, 0.2], conc = [0.56, 0.55, 0.52], curb = [0.66, 0.65, 0.62];
-  const asphalt = [0.05, 0.055, 0.06], green = [0.12, 0.3, 0.2];
-  const { x0, x1, z0, z1 } = CITY, FH = 3.6, SWK = 4.5, ROAD = 10;
-  // Sidewalk around the fence, roads beyond, asphalt to the horizon
-  addQuad(S, [-330, -0.01, -330], [-330, -0.01, 330], [330, -0.01, 330], [330, -0.01, -330], [0, 1, 0], asphalt);
-  S.addBox(0, 0.05, z1 + SWK / 2, x1 + SWK, 0.05, SWK / 2, conc);
-  S.addBox(0, 0.05, z0 - SWK / 2, x1 + SWK, 0.05, SWK / 2, conc);
-  for (const sx of [-1, 1]) S.addBox(sx * (x1 + SWK / 2), 0.05, (z0 + z1) / 2, SWK / 2, 0.05, (z1 - z0) / 2, conc);
-  for (const [cz] of [[z1 + SWK], [z0 - SWK]]) S.addBox(0, 0.08, cz, x1 + SWK + 0.15, 0.08, 0.15, curb);
-  for (const sx of [-1, 1]) S.addBox(sx * (x1 + SWK), 0.08, (z0 + z1) / 2, 0.15, 0.08, (z1 - z0) / 2 + SWK, curb);
-  // Road markings: dashed yellow centre lines
-  const yel = [0.85, 0.66, 0.12];
-  for (let x = -150; x < 150; x += 6) { S.addBox(x, 0.0, z1 + SWK + ROAD / 2, 1.5, 0.006, 0.08, yel); S.addBox(x, 0.0, z0 - SWK - ROAD / 2, 1.5, 0.006, 0.08, yel); }
-  for (const sx of [-1, 1]) for (let z = -150; z < 170; z += 6) S.addBox(sx * (x1 + SWK + ROAD / 2), 0.0, z, 0.08, 0.006, 1.5, yel);
-  // Chain-link fence: posts, rails and an alpha-cut mesh
-  const fencePts = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-  for (let k = 0; k < 4; k++) {
-    const [ax, az] = fencePts[k], [bx, bz] = fencePts[(k + 1) % 4], len = Math.hypot(bx - ax, bz - az), n = Math.ceil(len / 3);
-    for (let i = 0; i <= n; i++) S.addCyl(lerp(ax, bx, i / n), 0, lerp(az, bz, i / n), 0.05, 0.05, 0, FH + 0.05, 8, darkMetal);
-    const mx = (ax + bx) / 2, mz = (az + bz) / 2, hx = Math.abs(bx - ax) / 2 + 0.03, hz = Math.abs(bz - az) / 2 + 0.03;
-    for (const y of [0.08, 1.8, FH]) S.addBox(mx, y, mz, Math.max(hx, 0.03), 0.03, Math.max(hz, 0.03), darkMetal);
-    const nx = (bz - az) / len, nz = -(bx - ax) / len;
-    addQuad(F, [ax, 0.02, az], [bx, 0.02, bz], [bx, FH, bz], [ax, FH, az], [nx, 0, nz], WHITE, [[0, 0], [len / 0.6, 0], [len / 0.6, FH / 0.6], [0, FH / 0.6]]);
+  const S = new MeshBuilder(), P = new MeshBuilder(), B = new MeshBuilder(), GL = new MeshBuilder(), R = new MeshBuilder(), D = new MeshBuilder();
+  const metal = [0.2, 0.22, 0.24], teak = [0.55, 0.36, 0.2], stone = [0.74, 0.72, 0.67], conc = [0.56, 0.55, 0.52];
+  const asphalt = [0.06, 0.065, 0.07], Y = CITY_Y;
+  const TX0 = -16.4, TX1 = 16.4, TZ0 = -17.4, TZ1 = L + 13.8;   // terrace (podium roof) footprint
+  // Terrace paving around the court
+  {
+    const k = 1 / 2.4, q = (x, z) => [x * k, z * k];
+    const strips = [[TX0, CITY.x0, TZ0, TZ1], [CITY.x1, TX1, TZ0, TZ1], [CITY.x0, CITY.x1, TZ0, CITY.z0], [CITY.x0, CITY.x1, CITY.z1, TZ1]];
+    for (const [a0, a1, b0, b1] of strips) addQuad(D, [a0, 0.008, b0], [a0, 0.008, b1], [a1, 0.008, b1], [a1, 0.008, b0], [0, 1, 0], WHITE, [q(a0, b0), q(a0, b1), q(a1, b1), q(a1, b0)]);
   }
-  // Aluminium bleachers under the animated crowd (same seat rows as the pier)
-  const BZ0 = 2.9, BZ1 = 19.2;
+  // Podium building under the terrace, with a stone coping around the edge
+  addBuilding(B, 0, (TZ0 + TZ1) / 2, TX1, (TZ1 - TZ0) / 2, -Y, [0.78, 0.74, 0.68], 3, Y);
+  for (const [cx, cz, hx, hz] of [[0, TZ0, TX1 + 0.15, 0.15], [0, TZ1, TX1 + 0.15, 0.15], [TX1, (TZ0 + TZ1) / 2, 0.15, (TZ1 - TZ0) / 2]]) S.addBox(cx, 0.06, cz, hx, 0.08, hz, stone);
+  // Glass tower rising beside the court (the -x side), with a recessed double-height lobby
+  addBuilding(GL, -27, (TZ0 + TZ1) / 2 + 4, 10.6, (TZ1 - TZ0) / 2 + 10, 96, [0.86, 0.92, 0.98], 7, 6.2);
+  addBuilding(GL, -29.5, (TZ0 + TZ1) / 2 + 4, 13.1, (TZ1 - TZ0) / 2 + 10, 6.2 - Y, [0.55, 0.62, 0.68], 8, Y);
+  S.addBox(-16.5, 6.0, (TZ0 + TZ1) / 2 + 4, 0.25, 0.25, (TZ1 - TZ0) / 2 + 10, [0.3, 0.32, 0.34]);
+  for (let z = TZ0; z <= TZ1 + 0.1; z += (TZ1 - TZ0) / 6) S.addBox(-16.6, 3.0, z, 0.25, 3.0, 0.25, [0.3, 0.32, 0.34]);
+  // Stone steps with teak benches under the animated crowd (same seat rows as the pier)
+  const BZ0 = 2.6, BZ1 = 21.2;
   for (const sx of [-1, 1]) {
     for (let r = 0; r < 3; r++) {
       const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
-      P.addBox(sx * x, y - 0.02, (BZ0 + BZ1) / 2, 0.24, 0.025, (BZ1 - BZ0) / 2, metal);
-      P.addBox(sx * (x - 0.3), y - 0.36, (BZ0 + BZ1) / 2, 0.14, 0.018, (BZ1 - BZ0) / 2, metal);
-      for (let z = BZ0 + 0.2; z <= BZ1; z += 2.7) P.addBox(sx * x, (y - 0.04) / 2, z, 0.025, (y - 0.04) / 2, 0.025, darkMetal);
+      S.addBox(sx * x, (y - 0.04) / 2, (BZ0 + BZ1) / 2, 0.3, (y - 0.04) / 2, (BZ1 - BZ0) / 2, stone);
+      S.addBox(sx * x, y - 0.015, (BZ0 + BZ1) / 2, 0.24, 0.022, (BZ1 - BZ0) / 2, teak);
     }
-    P.addBox(sx * 12.0, 1.9, (BZ0 + BZ1) / 2, 0.025, 0.025, (BZ1 - BZ0) / 2, metal);
-    for (let z = BZ0 + 0.2; z <= BZ1; z += 2.7) P.addBox(sx * 12.0, 0.95, z, 0.025, 0.95, 0.025, darkMetal);
-    // Benches, bins and a drinking fountain courtside
+    for (const ez of [BZ0 - 0.05, BZ1 + 0.05]) S.addBox(sx * 10.95, 0.62, ez, 0.9, 0.62, 0.05, stone);
+    addPlanter(S, sx * 12.95, NET, 0.75, (L + 12) / 2, sx > 0 ? 1 : 2);
   }
-  for (const bz of [NET - 2.6, NET + 2.4]) addBench(P, 7.55, bz, [0.1, 0.34, 0.24], darkMetal);
-  P.addCyl(7.6, 0, NET + 4.4, 0.28, 0.3, 0, 0.95, 14, [0.12, 0.32, 0.22]); P.addCyl(7.6, 0, NET + 4.4, 0.3, 0.3, 0.93, 0.98, 14, darkMetal);
-  P.addCyl(-8.6, 0, z1 - 1.0, 0.16, 0.2, 0, 0.9, 12, metal); P.addBox(-8.6, 0.95, z1 - 1.0, 0.24, 0.06, 0.2, metal);
-  P.addCyl(-7.2, 0, NET, 0.04, 0.04, 0, 1.25, 8, darkMetal); P.addBox(-7.2, 1.35, NET, 0.04, 0.3, 0.45, [0.1, 0.12, 0.14]); // flip scorecard stand
-  // Practice wall behind the far baseline
-  S.addBox(0, 1.6, L + 7.05, 6.1, 1.6, 0.15, [0.5, 0.49, 0.46]);
-  S.addBox(0, 3.24, L + 7.05, 6.2, 0.05, 0.2, [0.4, 0.4, 0.38]);
-  // Streetlights: the four that light the court lean over the fence, more along the sidewalks
-  const lampPos = [];
-  for (const sx of [-1, 1]) for (const lz of [-1.5, 25.2]) {
-    S.addCyl(sx * 13.5, 0, lz, 0.1, 0.08, 0, 6.6, 10, darkMetal);
-    S.addBox(sx * 12.8, 6.55, lz, 0.75, 0.05, 0.06, darkMetal);
-    S.addBox(sx * 12.05, 6.42, lz, 0.32, 0.09, 0.2, darkMetal);
-    lampPos.push([sx * 12.05, 6.3, lz, 0.28, 0.035, 0.16]);
-  }
-  for (const sx of [-1, 1]) for (let z = -40; z <= 70; z += 16) {
-    if (z > -14 && z < 34) continue;
-    S.addCyl(sx * (x1 + SWK - 0.6), 0, z, 0.09, 0.07, 0, 6.2, 8, darkMetal);
-    S.addBox(sx * (x1 + SWK - 1.2), 6.15, z, 0.6, 0.05, 0.06, darkMetal);
-    lampPos.push([sx * (x1 + SWK - 1.75), 6.05, z, 0.24, 0.035, 0.13]);
-  }
-  for (let x = -40; x <= 40; x += 16) lampPos.push([x, 6.05, z1 + SWK - 1.75, 0.13, 0.035, 0.24]), S.addCyl(x, 0, z1 + SWK - 0.6, 0.09, 0.07, 0, 6.2, 8, darkMetal), S.addBox(x, 6.15, z1 + SWK - 1.2, 0.06, 0.05, 0.6, darkMetal);
-  // Street trees
-  const leaf = [[0.14, 0.3, 0.1], [0.18, 0.36, 0.12], [0.12, 0.26, 0.09]];
+  addPlanter(S, 0, L + 9.3, 12.2, 0.9, 3);
+  const leaf = [[0.2, 0.38, 0.12], [0.26, 0.46, 0.16], [0.18, 0.34, 0.1]];
   let ti = 0;
-  for (const sx of [-1, 1]) for (let z = -9; z <= 30; z += 7.8) addTree(S, sx * (x1 + 2.6), z, 0.62, ti++, leaf);
-  for (let x = -10; x <= 10; x += 6.6) addTree(S, x, z1 + 2.5, 0.62, ti++, leaf);
-  // Parked cars along the far kerb and the side streets
-  const carCols = [[0.7, 0.1, 0.08], [0.9, 0.9, 0.88], [0.08, 0.1, 0.14], [0.2, 0.32, 0.56], [0.6, 0.62, 0.64], [0.92, 0.72, 0.12], [0.18, 0.4, 0.3]];
+  for (const x of [-10.2, -5.0, 5.0, 10.2]) addTree(S, x, L + 9.3, 0.6, ti++, leaf, 0.7);
+  // Slim lamp posts at the court corners (they hold the four court lights)
+  for (const sx of [-1, 1]) for (const lz of [-1.5, 25.2]) {
+    S.addCyl(sx * 14.3, 0, lz, 0.07, 0.06, 0, 5.7, 10, metal);
+    S.addBox(sx * 13.75, 5.62, lz, 0.6, 0.04, 0.05, metal);
+    S.addBox(sx * 13.15, 5.52, lz, 0.26, 0.07, 0.16, metal);
+  }
+  // Glass balustrade on the open sides (+x and both ends)
+  const RH = 1.15;
+  for (const [ax, az, bx, bz] of [[TX1 - 0.1, TZ0 + 0.1, TX1 - 0.1, TZ1 - 0.1], [TX0 + 2, TZ1 - 0.1, TX1 - 0.1, TZ1 - 0.1], [TX0 + 2, TZ0 + 0.1, TX1 - 0.1, TZ0 + 0.1]]) {
+    const len = Math.hypot(bx - ax, bz - az);
+    addQuad(R, [ax, 0.08, az], [bx, 0.08, bz], [bx, RH, bz], [ax, RH, az], [0, 0, 1], WHITE);
+    addBeam(S, ax, RH + 0.03, az, bx, RH + 0.03, bz, 0.035, metal);
+    for (let t = 0; t <= len; t += 1.6) S.addBox(lerp(ax, bx, t / len), RH / 2, lerp(az, bz, t / len), 0.02, RH / 2, 0.02, metal);
+  }
+  // Pergola over the lounge behind the near baseline: steel beams, teak slats (they cast a striped shadow)
+  const PZ0 = -15.6, PZ1 = -10.2, PX = 9.0, PH = 3.3;
+  for (const x of [-PX, -PX / 3, PX / 3, PX]) for (const z of [PZ0, PZ1]) P.addBox(x, PH / 2, z, 0.09, PH / 2, 0.09, metal);
+  for (const z of [PZ0, PZ1]) P.addBox(0, PH, z, PX + 0.3, 0.14, 0.09, metal);
+  for (let x = -PX; x <= PX + 0.01; x += 0.5) P.addBox(x, PH + 0.2, (PZ0 + PZ1) / 2, 0.05, 0.07, (PZ1 - PZ0) / 2 + 0.5, teak);
+  for (const [x, z] of [[-5.5, -12.9], [-1.2, -12.9], [4.0, -12.9]]) {
+    P.addCyl(x, 0, z, 0.06, 0.06, 0, 0.72, 8, metal); P.addCyl(x, 0, z, 0.45, 0.45, 0.72, 0.76, 18, [0.92, 0.9, 0.86]);
+    for (const s of [-1, 1]) { // wire-back café chairs
+      const cx = x + s * 0.75;
+      P.addCyl(cx, 0, z, 0.24, 0.24, 0.44, 0.48, 14, [0.32, 0.38, 0.3]);
+      for (const [lx, lz] of [[0.15, 0.15], [-0.15, 0.15], [0.15, -0.15], [-0.15, -0.15]]) P.addBox(cx + lx, 0.22, z + lz, 0.012, 0.22, 0.012, metal);
+      P.addBox(cx + s * 0.22, 0.74, z, 0.015, 0.28, 0.2, [0.32, 0.38, 0.3]);
+    }
+  }
+  P.addCyl(-1.2, 0.76, -12.9, 0.04, 0.04, 0, 0.26, 8, [0.85, 0.83, 0.78]); // water bottle
+  // Ball hopper by the baseline
+  {
+    const hx = 3.0, hz = -7.4;
+    for (const [lx, lz] of [[0.18, 0.18], [-0.18, 0.18], [0.18, -0.18], [-0.18, -0.18]]) P.addBox(hx + lx, 0.4, hz + lz, 0.012, 0.4, 0.012, metal);
+    for (const y of [0.42, 0.78]) { P.addBox(hx, y, hz + 0.19, 0.2, 0.012, 0.012, metal); P.addBox(hx, y, hz - 0.19, 0.2, 0.012, 0.012, metal); P.addBox(hx + 0.19, y, hz, 0.012, 0.012, 0.2, metal); P.addBox(hx - 0.19, y, hz, 0.012, 0.012, 0.2, metal); }
+    for (let k = 0; k < 14; k++) P.addSphere(hx + (ihash(k, 1) - 0.5) * 0.28, 0.48 + (k % 4) * 0.07, hz + (ihash(k, 2) - 0.5) * 0.28, 0.034, 0.034, 0.034, 6, 4, [0.86, 0.95, 0.3]);
+  }
+  for (const bz of [NET - 2.6, NET + 2.4]) addBench(P, 7.55, bz, teak, metal);
+  P.addCyl(7.55, 0, NET + 4.4, 0.22, 0.24, 0, 0.9, 14, [0.24, 0.3, 0.26]);
+  // Street level: avenue around the podium, river beyond the far end, far shore
+  addQuad(S, [-600, Y, -600], [-600, Y, 62], [600, Y, 62], [600, Y, -600], [0, 1, 0], [0.24, 0.24, 0.23]);
+  addQuad(S, [-700, Y, 300], [-700, Y, 900], [700, Y, 900], [700, Y, 300], [0, 1, 0], [0.24, 0.24, 0.23]);
+  S.addBox(0, Y - 1.2, 62, 600, 1.2, 0.6, [0.4, 0.38, 0.35]); S.addBox(0, Y - 1.2, 300, 700, 1.2, 0.6, [0.4, 0.38, 0.35]);
+  addQuad(S, [-60, Y + 0.02, TZ0 - 14], [-60, Y + 0.02, 58], [60, Y + 0.02, 58], [60, Y + 0.02, TZ0 - 14], [0, 1, 0], asphalt);
+  S.addBox(0, Y + 0.08, (TZ0 + TZ1) / 2, TX1 + 3.5, 0.08, (TZ1 - TZ0) / 2 + 3.5, conc); // sidewalk ring
+  S.addBox(0, Y + 0.08, 52, 60, 0.08, 6, conc);                                          // riverside promenade
+  for (let x = -58; x < 58; x += 6) S.addBox(x, Y + 0.03, TZ1 + 10, 1.5, 0.01, 0.08, [0.85, 0.66, 0.12]);
+  // Street trees all round the podium, their crowns just topping the terrace edge
+  const sleaf = [[0.16, 0.34, 0.1], [0.22, 0.42, 0.14], [0.14, 0.3, 0.09]];
+  for (let z = TZ0 - 1.5; z <= TZ1 + 1.6; z += 7.4) addTree(S, TX1 + 2.4, z, 1.35, ti++, sleaf, Y);
+  for (let x = -10; x <= TX1 + 2; x += 7.4) { addTree(S, x, TZ1 + 2.4, 1.35, ti++, sleaf, Y); addTree(S, x, TZ0 - 2.4, 1.35, ti++, sleaf, Y); }
+  for (let x = -55; x <= 55; x += 9) addTree(S, x, 50, 1.3, ti++, sleaf, Y);
+  // Parked cars along the avenue
+  const carCols = [[0.7, 0.1, 0.08], [0.9, 0.9, 0.88], [0.08, 0.1, 0.14], [0.2, 0.32, 0.56], [0.6, 0.62, 0.64], [0.92, 0.72, 0.12]];
   const car = (cx, cz, alongX, i) => {
     const c = carCols[Math.floor(ihash(i, 7) * carCols.length)], glass = [0.08, 0.1, 0.13];
     const [hx, hz] = alongX ? [2.1, 0.88] : [0.88, 2.1], [cx2, cz2] = alongX ? [1.15, 0.8] : [0.8, 1.15];
-    P.addBox(cx, 0.6, cz, hx, 0.32, hz, c);
-    P.addBox(cx, 1.12, cz, cx2, 0.24, cz2, glass);
-    P.addBox(cx, 1.38, cz, cx2 * 0.96, 0.03, cz2 * 0.96, c);
-    for (const a of [-1, 1]) for (const bq of [-1, 1]) {
-      const wx = alongX ? cx + a * 1.35 : cx + bq * 0.82, wz = alongX ? cz + bq * 0.82 : cz + a * 1.35;
-      P.addBox(wx, 0.32, wz, alongX ? 0.32 : 0.1, 0.32, alongX ? 0.1 : 0.32, [0.04, 0.04, 0.05]);
-    }
+    S.addBox(cx, Y + 0.6, cz, hx, 0.32, hz, c); S.addBox(cx, Y + 1.12, cz, cx2, 0.24, cz2, glass); S.addBox(cx, Y + 1.38, cz, cx2 * 0.96, 0.03, cz2 * 0.96, c);
   };
   let ci = 0;
-  for (let x = -34; x <= 34; x += 5.6) if (ihash(ci++, 19) < 0.7) car(x, z1 + SWK + 1.25, true, ci);
-  for (const sx of [-1, 1]) for (let z = -6; z <= 34; z += 5.6) if (ihash(ci++, 19) < 0.55) car(sx * (x1 + SWK + 1.25), z, false, ci);
-  // Skyline: blocks of buildings beyond the streets
+  for (let x = -40; x <= 40; x += 5.6) if (ihash(ci++, 19) < 0.6) car(x, TZ1 + 6.2, true, ci);
+  for (let z = -10; z <= 40; z += 5.6) if (ihash(ci++, 19) < 0.5) car(TX1 + 6.2, z, false, ci);
+  // City blocks: window buildings and glass towers. Low-rise on the open +x side, tall behind the tower, a dense skyline across the river
   const bCols = [[0.78, 0.74, 0.68], [0.62, 0.6, 0.58], [0.72, 0.56, 0.46], [0.5, 0.56, 0.62], [0.86, 0.84, 0.8], [0.56, 0.42, 0.36]];
+  const gCols = [[0.8, 0.88, 0.96], [0.7, 0.8, 0.9], [0.86, 0.9, 0.92], [0.62, 0.72, 0.8]];
   let bi = 0;
-  const blockRow = (alongX, fixedFrom, dir, from, to) => {
-    for (let layer = 0; layer < 3; layer++) {
-      let p = from + ihash(layer, dir + 5) * 4;
-      while (p < to) {
-        const w = 7 + ihash(bi, 3) * 12, dpt = 9 + ihash(bi, 4) * 10, h = 9 + ihash(bi, 5) * (16 + layer * 22) + layer * 10;
-        const off = fixedFrom + dir * (layer * 22 + dpt / 2 + ihash(bi, 6) * 3);
-        const col = bCols[Math.floor(ihash(bi, 8) * bCols.length)];
-        if (alongX) addBuilding(B, p + w / 2, off, w / 2, dpt / 2, h, col, bi); else addBuilding(B, off, p + w / 2, dpt / 2, w / 2, h, col, bi);
-        if (ihash(bi, 9) < 0.18 && h < 40) { // rooftop water tower
-          const [tx, tz] = alongX ? [p + w / 2, off] : [off, p + w / 2];
-          S.addCyl(tx, h, tz, 1.1, 1.1, 1.4, 3.6, 10, [0.42, 0.3, 0.22]); S.addCyl(tx, h, tz, 1.15, 0.05, 3.6, 4.6, 10, [0.3, 0.22, 0.16]);
-          for (const [lx, lz] of [[-0.8, -0.8], [0.8, -0.8], [0.8, 0.8], [-0.8, 0.8]]) S.addBox(tx + lx, h + 0.7, tz + lz, 0.06, 0.7, 0.06, darkMetal);
-        }
-        p += w + 1.5 + ihash(bi, 10) * 3; bi++;
-      }
+  const bld = (cx, cz, w, d, h, glassK = 0.35) => {
+    if (ihash(bi, 12) < glassK) addBuilding(GL, cx, cz, w / 2, d / 2, h, gCols[Math.floor(ihash(bi, 8) * gCols.length)], bi, Y);
+    else addBuilding(B, cx, cz, w / 2, d / 2, h, bCols[Math.floor(ihash(bi, 8) * bCols.length)], bi, Y);
+    if (ihash(bi, 9) < 0.15 && h < 50) {
+      S.addCyl(cx, Y + h, cz, 1.1, 1.1, 1.4, 3.6, 10, [0.42, 0.3, 0.22]); S.addCyl(cx, Y + h, cz, 1.15, 0.05, 3.6, 4.6, 10, [0.3, 0.22, 0.16]);
     }
+    bi++;
   };
-  const edge = SWK + ROAD + 3;
-  blockRow(true, z1 + edge, 1, -110, 110);
-  blockRow(true, z0 - edge, -1, -110, 110);
-  blockRow(false, x1 + edge, 1, z0 - edge + 2, z1 + edge - 20);
-  blockRow(false, x0 - edge, -1, z0 - edge + 2, z1 + edge - 20);
+  for (let x = 30; x < 140; x += 16) for (let z = -60; z < 46; z += 16) bld(x + ihash(bi, 1) * 3, z + ihash(bi, 2) * 3, 10 + ihash(bi, 3) * 4, 10 + ihash(bi, 4) * 4, 12 + ihash(bi, 5) * (x < 60 ? 18 : 30), 0.2);
+  for (let x = -150; x < -40; x += 17) for (let z = -80; z < 46; z += 17) bld(x + ihash(bi, 1) * 3, z, 11 + ihash(bi, 3) * 4, 11 + ihash(bi, 4) * 4, 30 + ihash(bi, 5) * 80, 0.45);
+  for (let x = -40; x < 40; x += 16) for (let z = -95; z < -32; z += 16) bld(x, z + ihash(bi, 2) * 3, 11 + ihash(bi, 3) * 4, 11 + ihash(bi, 4) * 3, 24 + ihash(bi, 5) * 60, 0.4);
+  for (let row = 0; row < 4; row++) for (let x = -330; x < 330; x += 15 + row * 3) {
+    const tall = ihash(bi, 7) < 0.14 ? 30 + ihash(bi, 6) * 60 : 0;
+    const h = 18 + ihash(bi, 5) * (16 + row * 14) + (Math.abs(x + 30) < 110 ? 16 : 0) + tall;
+    bld(x + ihash(bi, 1) * 5, 318 + row * 28 + ihash(bi, 2) * 6, 11 + ihash(bi, 3) * 7, 12 + ihash(bi, 4) * 7, h, 0.5);
+  }
+  // The skyline's supertall: glass, chamfered setback crown and a spire
+  addBuilding(GL, -30, 372, 13, 13, 165, [0.82, 0.9, 0.98], 99, Y);
+  addBuilding(GL, -30, 372, 9, 9, 192, [0.86, 0.92, 0.98], 98, Y);
+  S.addCyl(-30, Y + 192, 372, 0.8, 0.15, 0, 55, 8, [0.85, 0.87, 0.9]);
+  // Suspension bridge across the river (two masonry towers, catenary cables, hangers)
+  {
+    const BX = 95, BW = 8, deckY = Y + 10, z0 = 36, z1 = 326, t1 = 112, t2 = 250, top = Y + 62, stoneB = [0.6, 0.5, 0.4], cab = [0.3, 0.28, 0.26];
+    S.addBox(BX, deckY, (z0 + z1) / 2, BW, 0.6, (z1 - z0) / 2, [0.36, 0.34, 0.32]);
+    for (const tz of [t1, t2]) {
+      for (const sx of [-1, 1]) S.addBox(BX + sx * (BW - 1.2), (Y + top) / 2, tz, 1.7, (top - Y) / 2, 2.4, stoneB);
+      S.addBox(BX, top - 4, tz, BW + 0.5, 2.5, 2.3, stoneB); S.addBox(BX, deckY + 14, tz, BW + 0.5, 1.6, 2.2, stoneB);
+    }
+    const cy = z => {
+      if (z < t1) return lerp(deckY + 1, top, (z - z0) / (t1 - z0)) - 7 * Math.sin(Math.PI * (z - z0) / (t1 - z0));
+      if (z > t2) return lerp(top, deckY + 1, (z - t2) / (z1 - t2)) - 7 * Math.sin(Math.PI * (z - t2) / (z1 - t2));
+      const u = (z - t1) / (t2 - t1); return top - (top - deckY - 3) * 4 * u * (1 - u);
+    };
+    for (const sx of [-1, 1]) {
+      const x = BX + sx * (BW - 0.5);
+      for (let z = z0; z < z1; z += 5) { addBeam(S, x, cy(z), z, x, cy(z + 5), z + 5, 0.3, cab); if (z > z0 + 4) addBeam(S, x, deckY + 0.6, z, x, cy(z), z, 0.06, cab); }
+    }
+  }
+  // Materials
   const winTex = mkWindowTex();
   cityWinMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: winTex.map, emissiveMap: winTex.lit, emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.72, metalness: 0.08 });
+  cityGlassMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: mkGlassTex(), emissiveMap: winTex.lit, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.08, metalness: 0.85 });
   addMesh(B.build(), cityWinMat, grp, false, true);
+  addMesh(GL.build(), cityGlassMat, grp, false, true);
   addMesh(S.build(), vcMat(0.8), grp, false, true);
-  addMesh(P.build(), vcMat(0.55, { metalness: 0.25 }), grp, true, true);
-  const fenceMat = new THREE.MeshStandardMaterial({ map: mkChainTex(), color: 0x9aa0a6, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.45, metalness: 0.65 });
-  addMesh(F.build(), fenceMat, grp, false, false);
-  const gw = addMesh(new THREE.PlaneGeometry(12.0, 3.2), new THREE.MeshStandardMaterial({ map: mkGraffitiTex(), roughness: 0.9 }), grp, false, true);
-  gw.position.set(0, 1.6, L + 7.05 - 0.152); gw.rotation.y = Math.PI;
-  for (const [x, y, z, hx, hy, hz] of lampPos) { const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(x, y, z); m.scale.set(hx * 2, hy * 2, hz * 2); }
+  addMesh(P.build(), vcMat(0.6, { metalness: 0.2 }), grp, true, true);
+  const paver = mkPaverTex();
+  addMesh(D.build(), new THREE.MeshStandardMaterial({ map: paver, roughness: 0.82 }), grp, false, true);
+  addMesh(R.build(), new THREE.MeshPhysicalMaterial({ color: 0xd8eef2, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }), grp, false, false);
+  for (const sx of [-1, 1]) for (const lz of [-1.5, 25.2]) { const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(sx * 13.15, 5.43, lz); m.scale.set(0.46, 0.05, 0.28); }
   return grp;
 }
 
@@ -3128,15 +3296,18 @@ const VENUES = {
   },
   classic: {
     label: "Classic Lawn", short: "Classic", desc: "Grass court, ivy walls and a packed stadium.",
-    lights: [[-15.0, 11.0, -1.5], [15.0, 11.0, -1.5], [-15.0, 11.0, 25.2], [15.0, 11.0, 25.2]], lightDist: 2.7, lightK: 0.75, water: false,
+    lights: [[-14.9, 13.9, -1.5], [14.9, 13.9, -1.5], [-14.9, 13.9, 25.2], [14.9, 13.9, 25.2]], lightDist: 3.0, lightK: 0.85, water: false,
     build: buildClassicVenue,
-    onPreset(pr) { if (scoreboard) scoreboard.mat.emissiveIntensity = 0.3 + pr.lanternGlow * 0.18; }
+    onPreset(pr) { for (const bd of [scoreboard, speedBoard, clockFace]) if (bd) bd.mat.emissiveIntensity = 0.3 + pr.lanternGlow * 0.18; }
   },
   city: {
-    label: "City Courts", short: "City", desc: "Hard court, chain-link fence and a downtown skyline.",
-    lights: [[-12.05, 6.1, -1.5], [12.05, 6.1, -1.5], [-12.05, 6.1, 25.2], [12.05, 6.1, 25.2]], lightDist: 1.8, lightK: 0.7, water: false,
+    label: "City Rooftop", short: "City", desc: "Rooftop hard court with planters, a pergola and a river skyline.",
+    lights: [[-13.15, 5.3, -1.5], [13.15, 5.3, -1.5], [-13.15, 5.3, 25.2], [13.15, 5.3, 25.2]], lightDist: 1.8, lightK: 0.75, water: true, waterY: CITY_Y - 0.6, fogK: 1.55,
     build: buildCityVenue,
-    onPreset(pr) { if (cityWinMat) cityWinMat.emissiveIntensity = 0.12 + pr.lanternGlow * 0.42; }
+    onPreset(pr) {
+      if (cityWinMat) cityWinMat.emissiveIntensity = 0.12 + pr.lanternGlow * 0.42;
+      if (cityGlassMat) cityGlassMat.emissiveIntensity = 0.04 + pr.lanternGlow * 0.3;
+    }
   }
 };
 const VENUE_ORDER = Object.keys(VENUES);
@@ -3156,7 +3327,7 @@ function applyVenue(k) {
   const v = VENUES[k];
   if (!v.group) v.group = v.build();
   for (const key of VENUE_ORDER) if (VENUES[key].group) VENUES[key].group.visible = key === k;
-  if (water) water.visible = v.water;
+  if (water) { water.visible = v.water; water.position.y = v.waterY ?? -1.5; }
   lanternLights.forEach((pl, i) => pl.position.set(v.lights[i][0], v.lights[i][1], v.lights[i][2]));
   appliedVenue = k;
   appliedPreset = null; // re-apply lighting so lamp strength / range match the new fixtures
@@ -3239,6 +3410,7 @@ function buildWater(res) {
   water.position.y = -1.5;
   water.receiveShadow = true;
   water.visible = curVenue().water;
+  water.position.y = curVenue().waterY ?? -1.5;
   scene.add(water);
   if (appliedPreset) applyWaterPreset(appliedPreset);
 }
@@ -3894,7 +4066,8 @@ function applyPreset(pr) {
   hemi.groundColor.setRGB(pr.ground[0], pr.ground[1], pr.ground[2]);
   hemi.intensity = TUNE.hemi;
   scene.fog.color.setRGB(pr.horizon[0] * 0.85 + pr.zenith[0] * 0.15, pr.horizon[1] * 0.85 + pr.zenith[1] * 0.15, pr.horizon[2] * 0.85 + pr.zenith[2] * 0.15);
-  scene.fog.near = pr.fogNear; scene.fog.far = pr.fogFar * 1.25;
+  const fogK = curVenue().fogK || 1;
+  scene.fog.near = pr.fogNear * fogK; scene.fog.far = pr.fogFar * 1.25 * fogK;
   SKY_U.uSunDir.value.copy(_sunDir);
   SKY_U.uSunCol.value.set(pr.sunCol[0], pr.sunCol[1], pr.sunCol[2]);
   SKY_U.uZenithCol.value.set(pr.zenith[0], pr.zenith[1], pr.zenith[2]);
@@ -4012,6 +4185,7 @@ function renderFrame() {
   });
   lighthouse.userData.lamp.rotation.y = t * 1.5;
   }
+  if (clockFace && appliedVenue === "classic" && new Date().getMinutes() !== clockFace.minute) drawClock();
   updateCrowd(t);
 
   // Training rings
@@ -4137,6 +4311,7 @@ function initAudio() {
       }
       for (let i = 0; i < len; i++) { dp[i] = dp[i] / mp * 0.9; db[i] = db[i] / mb * 0.9; }
       sfxNodes.noiseW = bw; sfxNodes.noiseP = bp; sfxNodes.noiseB = bb;
+      sfxNodes.applause = makeApplauseBuffer();
     }
     if (AC.state === "suspended") AC.resume();
     if (!sfxNodes.surfStarted && !muted) startSurf();
@@ -4177,6 +4352,79 @@ function playNoise(buf, dur, vol, fc, q, atk = 0.003, delay = 0, x = 0, ftype = 
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + Math.max(0.002, atk));
   g.gain.exponentialRampToValueAtTime(0.0001, t + atk + dur);
   s.connect(f).connect(g).connect(panNode(x)); s.start(t, Math.random() * 1.5); s.stop(t + atk + dur + 0.03);
+}
+
+// ---------- Crowd reactions: sampled-style applause texture, formant "voices", whistles ----------
+// Applause is rendered once into a 4 s stereo buffer of hundreds of individual claps, then played with an envelope.
+function makeApplauseBuffer() {
+  const sr = AC.sampleRate, len = sr * 4, buf = AC.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < 4 * 170; i++) {
+      const t0 = Math.floor(Math.random() * len), amp = 0.25 + Math.random() * 0.75, tau = sr * (0.003 + Math.random() * 0.007);
+      const a = 0.12 + Math.random() * 0.5, m = Math.min(len - t0, Math.floor(tau * 6));
+      let lp = 0;
+      for (let k = 0; k < m; k++) { const x = Math.random() * 2 - 1; lp += a * (x - lp); d[t0 + k] += (x - lp * 0.6) * amp * Math.exp(-k / tau); }
+    }
+    let pk = 0.01; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(d[i]));
+    for (let i = 0; i < len; i++) d[i] *= 0.9 / pk;
+  }
+  return buf;
+}
+function playApplause(dur, vol, delay = 0) {
+  if (!sfxNodes.applause) return;
+  const t = AC.currentTime + delay, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = sfxNodes.applause; s.loop = true; s.playbackRate.value = 0.94 + Math.random() * 0.12;
+  f.type = "highpass"; f.frequency.value = 380;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.14);
+  g.gain.setValueAtTime(Math.max(0.0002, vol), t + dur * 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f).connect(g).connect(sfxNodes.sfxBus); s.start(t, Math.random() * 3.5); s.stop(t + dur + 0.05);
+}
+const VOWELS = { ah: [730, 1090, 2440], oo: [320, 800, 2240], aw: [570, 840, 2410], ee: [300, 2200, 2900] };
+// A crowd of voices: detuned sawtooth "throats" plus breath noise through three vowel formants
+function crowdVoices(vowel, dur, vol, f0, glide, n, delay = 0) {
+  const t = AC.currentTime + delay, bus = AC.createGain(), lp = AC.createBiquadFilter(), out = AC.createGain();
+  lp.type = "lowpass"; lp.frequency.value = 2800;
+  VOWELS[vowel].forEach((fc, i) => {
+    const bp = AC.createBiquadFilter(), gg = AC.createGain();
+    bp.type = "bandpass"; bp.frequency.value = fc; bp.Q.value = 4.5; gg.gain.value = [1, 0.55, 0.22][i];
+    bus.connect(bp).connect(gg).connect(lp);
+  });
+  out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + dur * 0.3);
+  out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  lp.connect(out).connect(sfxNodes.sfxBus);
+  for (let i = 0; i < n; i++) {
+    const o = AC.createOscillator(), og = AC.createGain(), lfo = AC.createOscillator(), lg = AC.createGain();
+    const f = f0 * (0.7 + Math.random() * 0.75), st = t + Math.random() * 0.2;
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(f, st); o.frequency.linearRampToValueAtTime(f * glide, st + dur * 0.45); o.frequency.linearRampToValueAtTime(f * glide * 0.9, t + dur);
+    lfo.frequency.value = 4.5 + Math.random() * 2; lg.gain.value = f * 0.025;
+    lfo.connect(lg).connect(o.frequency);
+    og.gain.value = 1.6 / n;
+    o.connect(og).connect(bus);
+    o.start(st); lfo.start(st); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  }
+  const ns = AC.createBufferSource(), ng = AC.createGain();
+  ns.buffer = sfxNodes.noiseP; ns.loop = true; ng.gain.value = 0.9;
+  ns.connect(ng).connect(bus); ns.start(t, Math.random()); ns.stop(t + dur + 0.05);
+}
+function crowdWhistle(delay, vol) {
+  const x = rand(-5, 5);
+  playTone(1750, 2700, 0.2, "sine", vol, delay, x);
+  playTone(2700, 1500, 0.36, "sine", vol * 0.85, delay + 0.24, x);
+}
+// kind: "cheer" (point won), "applause" (polite), "aww" (home player lost a big point), "ooh" (fault, let, long rally)
+function crowdReact(kind, k = 1) {
+  if (!AC || muted || !sfxNodes.applause) return;
+  const kk = k * ({ classic: 1.25, lagoon: 1.0, city: 0.75 }[appliedVenue] || 1);
+  if (kind === "cheer") {
+    crowdVoices("ah", 1.2 + 0.8 * k, 0.5 * kk, 250, 1.3, 14);
+    playApplause(2.0 + 1.8 * k, 0.42 * kk, 0.15);
+    if (k > 0.8) crowdWhistle(0.35 + Math.random() * 0.3, 0.03 * kk);
+    if (k > 1.05) { crowdVoices("ee", 1.7, 0.3 * kk, 330, 1.15, 10, 0.45); crowdWhistle(1.0, 0.026 * kk); }
+  } else if (kind === "applause") playApplause(1.6 + 0.9 * k, 0.32 * kk, 0.08);
+  else if (kind === "aww") { crowdVoices("aw", 1.25, 0.42 * kk, 300, 0.68, 12); playApplause(1.7, 0.2 * kk, 0.6); }
+  else if (kind === "ooh") crowdVoices("oo", 0.95, 0.36 * kk, 210, 1.22, 12);
 }
 
 const sfx = {
@@ -4228,7 +4476,8 @@ const sfx = {
     playNoise(sfxNodes.noiseP, d, v, 1520, 0.55, 0.10, 0.04, 0.55);
     if (big) playNoise(sfxNodes.noiseB, 1.3, 0.18, 520, 0.6, 0.12, 0, 0, "lowpass");
   },
-  crowdGasp() { playNoise(sfxNodes.noiseP, 0.34, 0.14, 580, 2.0, 0.07, 0, 0); },
+  crowdGasp() { playNoise(sfxNodes.noiseP, 0.34, 0.08, 580, 2.0, 0.07, 0, 0); crowdReact("ooh", 0.8); },
+  crowdReact(kind, k) { crowdReact(kind, k); },
   gull() {
     if (!AC || muted) return;
     const x = rand(-6, 6);
@@ -4241,7 +4490,6 @@ const sfx = {
       : isGame ? (won ? [523.25, 659.25, 783.99, 1046.5] : [349.23, 311.13, 261.63])
       : won ? [659.25, 880] : [349.23, 293.66];
     notes.forEach((f, i) => playTone(f, f, 0.22, "triangle", 0.14, i * 0.105));
-    if (won) sfx.crowdCheer(isGame || isMatch);
   }
 };
 
@@ -4574,6 +4822,11 @@ function pointTo(w, reason) {
 
   showMsg(big, sub, isMatch ? 2400 : 1750);
   sfx.point(w === 0, isGame, isMatch);
+  // The crowd reacts: cheers for a 2-player point or yours, polite applause (or an "aww" on a big one) when the CPU wins it
+  const rallyK = clamp((game.rally - 3) / 10, 0, 0.35);
+  const bigK = isMatch ? 1.4 : isGame ? 1.15 : (reason === "ACE!" || reason === "Winner!" || reason === "Net cord!") ? 0.95 : 0.7;
+  if (isNet || w === 0) sfx.crowdReact("cheer", bigK + rallyK);
+  else sfx.crowdReact(isGame || isMatch ? "aww" : "applause", 0.7 + rallyK);
   game.phase = "pointOver"; game.timer = isMatch ? 2.5 : 1.85;
   updateHUD(); setHint();
 }
@@ -4772,7 +5025,7 @@ function serveHit(power, intent) {
   wiiRumble(isRocket ? 130 : 70);
   triggerImpactJuice(tq > 0.8, isRocket, isRocket ? [1.0, 0.96, 0.65] : [1.0, 0.80, 0.30]);
   feedback(isRocket ? "ROCKET SERVE!" : tq > 0.78 ? "Clean Serve" : tq > 0.42 ? "Off the toss" : "Mistimed", `${rMph} MPH${isSlice ? " · slice" : ""}`, isRocket);
-  updateTelemetry(mph, isRocket);
+  updateTelemetry(mph, isRocket); drawSpeedBoard(mph);
 
   cpu.splitT = 0.24;
   if (twoP()) { net.aimNext = netCtx === "guest" ? "host" : "guest"; return; }
@@ -4789,7 +5042,7 @@ function cpuServe() {
   Object.assign(ball, { serve: true, lastHitter: 1 });
   game.phase = "rally"; game.strokes = 1; game.rally = 1; setHint();
   sfx.hit(0.75, "drive", ball.x);
-  updateTelemetry(mph, false);
+  updateTelemetry(mph, false); drawSpeedBoard(mph);
   you.splitT = 0.24;
   aimYou();
 }
@@ -5273,6 +5526,8 @@ function showTitle() {
       <button class="play alt lan" id="lanBtn" type="button">LAN Match</button>
       <button class="play alt" id="duoBtn" type="button">Split Screen (2P)</button>
     </div>
+    <div class="sec-lbl">Settings</div>
+    <div class="settings-slot"></div>
     <dl class="controls">
       <dt>Wii Remote</dt><dd>Tap <em>Wii Remote</em> (Bluetooth or DolphinBar Mode 4). Swing for drive/topspin, hold <b>B</b> slice, <b>A</b> toss/lob, <b>D-pad</b> nudge.</dd>
       <dt>Mouse / Touch</dt><dd>Flick across screen (up = topspin, down = slice) or click &amp; hold to charge; right-click for slice.</dd>
@@ -5293,12 +5548,14 @@ function showPause() {
   $("card").innerHTML = `
     <div class="eyebrow">Paused</div>
     <h1>Timeout</h1>
-    <p class="lede">Adjust lighting or graphics quality from the top-right bar anytime, or jump straight back into the rally.</p>
+    <p class="lede">Change the court, lighting, graphics or sound below, or jump straight back into the rally.</p>
     <div class="row">
       <button class="play" id="resumeBtn" type="button">Resume</button>
       <button class="play alt" id="restartBtn" type="button">Restart</button>
       <button class="play ghost" id="homeBtn" type="button">Main Menu</button>
-    </div>`;
+    </div>
+    <div class="sec-lbl">Settings</div>
+    <div class="settings-slot"></div>`;
   $("resumeBtn").onclick = () => { sfx.ui(); game.paused = false; $("overlay").hidden = true; };
   $("restartBtn").onclick = () => { sfx.ui(); game.paused = false; game.mode === "golf" ? startGolf() : game.mode === "training" ? startTraining() : game.mode === "duo" ? startDuo() : startMatch(); };
   $("homeBtn").onclick = () => { sfx.ui(); showTitle(); };
@@ -5356,7 +5613,7 @@ function showTrainEnd() {
   $("againBtn").onclick = startTraining;
   $("homeBtn").onclick = showTitle;
   $("overlay").hidden = false; $("hint").hidden = true;
-  sfx.point(true, true, false);
+  sfx.point(true, true, false); sfx.crowdReact("cheer", 1.0);
 }
 
 function startMatch() {
@@ -5678,6 +5935,19 @@ function wiiRumblePattern(arr) {
 }
 
 // Top-right toolbar buttons
+// Settings live in the menus (title, pause, LAN timeout); the top bar keeps only FPS and Menu.
+// The panel node is moved into whichever menu card has a .settings-slot, so its buttons keep their handlers.
+const settingsPanel = settingsPanelRef = document.createElement("div");
+settingsPanel.className = "settings";
+for (const id of ["wiiBtn", "venueBtn", "skyBtn", "qualBtn", "sndBtn"]) settingsPanel.appendChild($(id));
+const settingsHome = document.createElement("div"); settingsHome.hidden = true; document.body.appendChild(settingsHome); // keeps ids findable
+const placeSettings = () => {
+  const slot = $("card").querySelector(".settings-slot");
+  const host = slot || settingsHome;
+  if (settingsPanel.parentNode !== host) host.appendChild(settingsPanel);
+};
+new MutationObserver(placeSettings).observe($("card"), { childList: true });
+placeSettings();
 $("wiiBtn").onclick = () => { initAudio(); connectWii(true); };
 $("sndBtn").onclick = () => {
   initAudio(); muted = !muted;
@@ -6058,7 +6328,9 @@ function showNetMenu() {
     <div class="row">
       <button class="play" id="resumeBtn" type="button">Back to Court</button>
       <button class="play ghost" id="leaveBtn" type="button">Leave LAN Match</button>
-    </div>`;
+    </div>
+    <div class="sec-lbl">Settings</div>
+    <div class="settings-slot"></div>`;
   $("resumeBtn").onclick = () => { sfx.ui(); $("overlay").hidden = true; };
   $("leaveBtn").onclick = () => { sfx.ui(); netSend({ t: "bye" }); netLeave(); };
   $("overlay").hidden = false;

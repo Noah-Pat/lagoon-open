@@ -47,15 +47,21 @@ The server uses port 8765 (`python3 lagoon-server.py 9000` picks another port). 
 
 ### Court environments (test version)
 
-Pick a court under **Court** on the main menu, or cycle it any time with the **Court** button in the top-right bar. The choice is remembered.
+Pick a court under **Court** on the main menu, or switch it from **Settings** in the pause menu. The choice is remembered.
 
 | Court | What's there |
 | --- | --- |
 | **Lagoon Pier** | The original floating pier with palms, islands, sailboats and the lighthouse |
-| **Classic Lawn** | Striped grass court with worn baselines, ivy-covered walls, a packed two-tier stadium, floodlights and a live scoreboard |
-| **City Courts** | Blue hard court inside a chain-link fence, aluminium bleachers, a graffiti practice wall, streetlights, parked cars and a skyline whose windows light up at dusk |
+| **Classic Lawn** | Striped grass court with worn baselines and ivy walls inside a packed two-tier stadium under an open truss roof: umpire, line judges and ball kids, a players' box, a live scoreboard, a serve-speed board and a clock that shows your real time |
+| **City Rooftop** | Blue hard court on a podium roof beside a glass tower: lavender and grass planters, a pergola lounge, street trees below, and a river with a suspension bridge and a hazy skyline (windows light up at dusk) |
 
 Every court has the same lines, net and physics, and works with all three lighting presets. In a LAN match the guest plays on the host's court.
+
+### Crowd and settings (test version)
+
+The crowd reacts to every point: cheers, applause and whistles when you win one, polite applause when the CPU does (an "aww" if it takes a game), and an "ooh" on faults and long rallies. Big points, aces and long rallies get louder reactions, and the stadium crowd is louder than the rooftop one.
+
+The screen only shows the score, FPS and **Menu**. Wii Remote, court, sky, graphics quality and sound are under **Settings** on the main menu and in the pause menu (Esc).
 
 ### Split screen (test version)
 
