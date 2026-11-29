@@ -127,6 +127,16 @@ h1{font-family:var(--display);font-weight:400;font-size:clamp(42px,8.5vw,60px);l
 .opp-desc{font-size:11.5px;color:var(--ink-dim);line-height:1.3}
 .settings-slot .settings{display:flex;flex-wrap:wrap;gap:6px}
 .settings .btn{background:rgba(255,248,236,.08)}
+.ctl-rows{display:flex;flex-direction:column;gap:6px}
+.ctl-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:7px 10px;border-radius:12px;background:rgba(255,248,236,.05)}
+.ctl-row b{font-size:13px}
+.ctl-row .note{display:block;font-size:11px}
+.ctl-row .seg{flex-shrink:0}
+.keymap{width:100%;border-collapse:separate;border-spacing:0 4px;font-size:12.5px}
+.keymap th{text-align:left;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-dim);font-weight:800}
+.keymap td:first-child{color:var(--ink-dim);font-weight:700;padding-right:8px}
+.keymap button{width:100%;text-align:left;font:inherit;font-weight:700;color:var(--ink);background:rgba(0,0,0,.25);border:1px solid var(--glass-edge);border-radius:9px;padding:5px 9px}
+.keymap button.wait{border-color:var(--sun);color:var(--sun)}
 .sec-lbl{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ink-dim);margin:2px 0 -6px}
 .venue-card{padding:9px 11px 9px}
 .venue-card .opp-nm{font-size:17px}
@@ -4311,7 +4321,6 @@ function initAudio() {
       }
       for (let i = 0; i < len; i++) { dp[i] = dp[i] / mp * 0.9; db[i] = db[i] / mb * 0.9; }
       sfxNodes.noiseW = bw; sfxNodes.noiseP = bp; sfxNodes.noiseB = bb;
-      sfxNodes.applause = makeApplauseBuffer();
     }
     if (AC.state === "suspended") AC.resume();
     if (!sfxNodes.surfStarted && !muted) startSurf();
@@ -4354,78 +4363,6 @@ function playNoise(buf, dur, vol, fc, q, atk = 0.003, delay = 0, x = 0, ftype = 
   s.connect(f).connect(g).connect(panNode(x)); s.start(t, Math.random() * 1.5); s.stop(t + atk + dur + 0.03);
 }
 
-// ---------- Crowd reactions: sampled-style applause texture, formant "voices", whistles ----------
-// Applause is rendered once into a 4 s stereo buffer of hundreds of individual claps, then played with an envelope.
-function makeApplauseBuffer() {
-  const sr = AC.sampleRate, len = sr * 4, buf = AC.createBuffer(2, len, sr);
-  for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch);
-    for (let i = 0; i < 4 * 170; i++) {
-      const t0 = Math.floor(Math.random() * len), amp = 0.25 + Math.random() * 0.75, tau = sr * (0.003 + Math.random() * 0.007);
-      const a = 0.12 + Math.random() * 0.5, m = Math.min(len - t0, Math.floor(tau * 6));
-      let lp = 0;
-      for (let k = 0; k < m; k++) { const x = Math.random() * 2 - 1; lp += a * (x - lp); d[t0 + k] += (x - lp * 0.6) * amp * Math.exp(-k / tau); }
-    }
-    let pk = 0.01; for (let i = 0; i < len; i++) pk = Math.max(pk, Math.abs(d[i]));
-    for (let i = 0; i < len; i++) d[i] *= 0.9 / pk;
-  }
-  return buf;
-}
-function playApplause(dur, vol, delay = 0) {
-  if (!sfxNodes.applause) return;
-  const t = AC.currentTime + delay, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
-  s.buffer = sfxNodes.applause; s.loop = true; s.playbackRate.value = 0.94 + Math.random() * 0.12;
-  f.type = "highpass"; f.frequency.value = 380;
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + 0.14);
-  g.gain.setValueAtTime(Math.max(0.0002, vol), t + dur * 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f).connect(g).connect(sfxNodes.sfxBus); s.start(t, Math.random() * 3.5); s.stop(t + dur + 0.05);
-}
-const VOWELS = { ah: [730, 1090, 2440], oo: [320, 800, 2240], aw: [570, 840, 2410], ee: [300, 2200, 2900] };
-// A crowd of voices: detuned sawtooth "throats" plus breath noise through three vowel formants
-function crowdVoices(vowel, dur, vol, f0, glide, n, delay = 0) {
-  const t = AC.currentTime + delay, bus = AC.createGain(), lp = AC.createBiquadFilter(), out = AC.createGain();
-  lp.type = "lowpass"; lp.frequency.value = 2800;
-  VOWELS[vowel].forEach((fc, i) => {
-    const bp = AC.createBiquadFilter(), gg = AC.createGain();
-    bp.type = "bandpass"; bp.frequency.value = fc; bp.Q.value = 4.5; gg.gain.value = [1, 0.55, 0.22][i];
-    bus.connect(bp).connect(gg).connect(lp);
-  });
-  out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + dur * 0.3);
-  out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  lp.connect(out).connect(sfxNodes.sfxBus);
-  for (let i = 0; i < n; i++) {
-    const o = AC.createOscillator(), og = AC.createGain(), lfo = AC.createOscillator(), lg = AC.createGain();
-    const f = f0 * (0.7 + Math.random() * 0.75), st = t + Math.random() * 0.2;
-    o.type = "sawtooth";
-    o.frequency.setValueAtTime(f, st); o.frequency.linearRampToValueAtTime(f * glide, st + dur * 0.45); o.frequency.linearRampToValueAtTime(f * glide * 0.9, t + dur);
-    lfo.frequency.value = 4.5 + Math.random() * 2; lg.gain.value = f * 0.025;
-    lfo.connect(lg).connect(o.frequency);
-    og.gain.value = 1.6 / n;
-    o.connect(og).connect(bus);
-    o.start(st); lfo.start(st); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
-  }
-  const ns = AC.createBufferSource(), ng = AC.createGain();
-  ns.buffer = sfxNodes.noiseP; ns.loop = true; ng.gain.value = 0.9;
-  ns.connect(ng).connect(bus); ns.start(t, Math.random()); ns.stop(t + dur + 0.05);
-}
-function crowdWhistle(delay, vol) {
-  const x = rand(-5, 5);
-  playTone(1750, 2700, 0.2, "sine", vol, delay, x);
-  playTone(2700, 1500, 0.36, "sine", vol * 0.85, delay + 0.24, x);
-}
-// kind: "cheer" (point won), "applause" (polite), "aww" (home player lost a big point), "ooh" (fault, let, long rally)
-function crowdReact(kind, k = 1) {
-  if (!AC || muted || !sfxNodes.applause) return;
-  const kk = k * ({ classic: 1.25, lagoon: 1.0, city: 0.75 }[appliedVenue] || 1);
-  if (kind === "cheer") {
-    crowdVoices("ah", 1.2 + 0.8 * k, 0.5 * kk, 250, 1.3, 14);
-    playApplause(2.0 + 1.8 * k, 0.42 * kk, 0.15);
-    if (k > 0.8) crowdWhistle(0.35 + Math.random() * 0.3, 0.03 * kk);
-    if (k > 1.05) { crowdVoices("ee", 1.7, 0.3 * kk, 330, 1.15, 10, 0.45); crowdWhistle(1.0, 0.026 * kk); }
-  } else if (kind === "applause") playApplause(1.6 + 0.9 * k, 0.32 * kk, 0.08);
-  else if (kind === "aww") { crowdVoices("aw", 1.25, 0.42 * kk, 300, 0.68, 12); playApplause(1.7, 0.2 * kk, 0.6); }
-  else if (kind === "ooh") crowdVoices("oo", 0.95, 0.36 * kk, 210, 1.22, 12);
-}
 
 const sfx = {
   hit(power, type, x) {
@@ -4470,14 +4407,6 @@ const sfx = {
     playTone(f * 2, f * 2, 0.12, "triangle", 0.07);
     if (gold) playTone(f * 1.5, f * 1.5, 0.32, "sine", 0.14, 0.06);
   },
-  crowdCheer(big) {
-    const d = big ? 1.45 : 0.72, v = big ? 0.26 : 0.14;
-    playNoise(sfxNodes.noiseP, d, v, 1350, 0.55, 0.08, 0, -0.55);
-    playNoise(sfxNodes.noiseP, d, v, 1520, 0.55, 0.10, 0.04, 0.55);
-    if (big) playNoise(sfxNodes.noiseB, 1.3, 0.18, 520, 0.6, 0.12, 0, 0, "lowpass");
-  },
-  crowdGasp() { playNoise(sfxNodes.noiseP, 0.34, 0.08, 580, 2.0, 0.07, 0, 0); crowdReact("ooh", 0.8); },
-  crowdReact(kind, k) { crowdReact(kind, k); },
   gull() {
     if (!AC || muted) return;
     const x = rand(-6, 6);
@@ -4822,11 +4751,6 @@ function pointTo(w, reason) {
 
   showMsg(big, sub, isMatch ? 2400 : 1750);
   sfx.point(w === 0, isGame, isMatch);
-  // The crowd reacts: cheers for a 2-player point or yours, polite applause (or an "aww" on a big one) when the CPU wins it
-  const rallyK = clamp((game.rally - 3) / 10, 0, 0.35);
-  const bigK = isMatch ? 1.4 : isGame ? 1.15 : (reason === "ACE!" || reason === "Winner!" || reason === "Net cord!") ? 0.95 : 0.7;
-  if (isNet || w === 0) sfx.crowdReact("cheer", bigK + rallyK);
-  else sfx.crowdReact(isGame || isMatch ? "aww" : "applause", 0.7 + rallyK);
   game.phase = "pointOver"; game.timer = isMatch ? 2.5 : 1.85;
   updateHUD(); setHint();
 }
@@ -4836,7 +4760,6 @@ function fault() {
   if (game.faults >= 2) { pointTo(1 - game.server, "Double fault"); return; }
   showMsg("Fault", "Second serve", 1150);
   if (game.mode === "net") netEv({ k: "msg", a: ["Fault", "Second serve", 1150] });
-  sfx.crowdGasp();
   game.phase = "between"; game.timer = 1.25; setHint();
 }
 
@@ -4862,7 +4785,7 @@ function onBounce() {
     const ok = serveIn(b.x, b.z);
     if (b.netted && ok) {
       marks.push({ x: b.x, z: b.z, out: false, age: 0 }); b.live = false;
-      showMsg("Let", "Take that serve again", 1100); sfx.crowdGasp();
+      showMsg("Let", "Take that serve again", 1100);
       if (game.mode === "net") netEv({ k: "msg", a: ["Let", "Take that serve again", 1100] });
       game.phase = "between"; game.timer = 1.2; return;
     }
@@ -4971,7 +4894,7 @@ function humanSwing(power, intent = "drive") {
   game.rally++; game.strokes++;
   if (game.rally > game.stats.longestRally) game.stats.longestRally = game.rally;
   if (game.rally > career.longestRally && netCtx === "local") { career.longestRally = game.rally; saveCareer(); }
-  if (game.rally >= 7 && game.rally % 4 === 3) { sfx.crowdGasp(); crowd.cheer = Math.max(crowd.cheer, 0.35); }
+  if (game.rally >= 7 && game.rally % 4 === 3) { crowd.cheer = Math.max(crowd.cheer, 0.35); }
 
   sfx.hit(power, isSmash ? "smash" : shotKey, b.x);
   wiiRumble(isSmash ? 125 : isCrit ? 75 : shotKey === "volley" ? 32 : 55);
@@ -5162,6 +5085,55 @@ function checkRingHit(px, py, pz) {
 // =========================================================================
 const nudge = { x: 0, z: 0 };
 const keys = new Set();
+// ---------- Control assignments & key bindings (saved) ----------
+// Each input device belongs to P1, P2 or nobody (0). Outside split screen there is only one player, so
+// every device that isn't switched off controls you. Mouse/touch can also split the screen ("split");
+// gamepads can be "auto" (one pad: P1, or P2 in split screen; two pads: P1 and P2).
+const CONTROLS_KEY = "lagoon-open-controls";
+const KEY_ACTIONS = ["drive", "slice", "lob", "up", "down", "left", "right"];
+const ACTION_LABEL = { drive: "Drive", slice: "Slice", lob: "Lob", up: "Move up", down: "Move back", left: "Move left", right: "Move right" };
+const DEFAULT_BINDS = [
+  { drive: ["Space"], slice: ["KeyX", "ShiftLeft"], lob: ["KeyC"], up: ["KeyW"], down: ["KeyS"], left: ["KeyA"], right: ["KeyD"] },
+  { drive: ["Enter", "NumpadEnter"], slice: ["Slash", "ShiftRight", "Numpad0"], lob: ["Period", "NumpadDecimal"], up: ["ArrowUp"], down: ["ArrowDown"], left: ["ArrowLeft"], right: ["ArrowRight"] }
+];
+const DEFAULT_OWNERS = { kb0: 1, kb1: 2, mouse: "split", pad0: "auto", pad1: "auto", wii: 1 };
+const controls = (() => {
+  const def = { owners: { ...DEFAULT_OWNERS }, binds: JSON.parse(JSON.stringify(DEFAULT_BINDS)) };
+  try {
+    const s = JSON.parse(localStorage.getItem(CONTROLS_KEY) || "null");
+    if (s && s.owners) Object.assign(def.owners, s.owners);
+    if (s && Array.isArray(s.binds)) s.binds.forEach((b, i) => { if (def.binds[i]) for (const a of KEY_ACTIONS) if (Array.isArray(b[a])) def.binds[i][a] = b[a]; });
+  } catch {}
+  return def;
+})();
+function saveControls() { try { localStorage.setItem(CONTROLS_KEY, JSON.stringify(controls)); } catch {} }
+// Which player a device drives right now (0 = nobody)
+function ownerPlayer(dev) {
+  const o = controls.owners[dev];
+  if (o === 0) return 0;
+  if (game.mode !== "duo") return 1;
+  return o === 2 ? 2 : o === 1 ? 1 : 0;
+}
+// A key press -> { player, action } using both keyboard sets
+function keyAction(code) {
+  for (let s = 0; s < 2; s++) for (const a of KEY_ACTIONS) if (controls.binds[s][a].includes(code)) return { player: ownerPlayer("kb" + s), action: a };
+  return null;
+}
+function keyNudge(player) {
+  let nx = 0, nz = 0;
+  for (let s = 0; s < 2; s++) {
+    if (ownerPlayer("kb" + s) !== player) continue;
+    const b = controls.binds[s], on = a => b[a].some(k => keys.has(k));
+    if (on("left")) nx += 1; if (on("right")) nx -= 1; if (on("up")) nz += 1; if (on("down")) nz -= 1;
+  }
+  if (wii.dev && ownerPlayer("wii") === player) { if (wii.dpL) nx += 1; if (wii.dpR) nx -= 1; if (wii.dpU) nz += 1; if (wii.dpD) nz -= 1; }
+  return [nx, nz];
+}
+const KEY_NAMES = { Space: "Space", Enter: "Enter", NumpadEnter: "Num Enter", Slash: "/", Period: ".", Comma: ",", Semicolon: ";", Quote: "'",
+  BracketLeft: "[", BracketRight: "]", Backslash: "\\", Minus: "-", Equal: "=", Backquote: "`", ShiftLeft: "L Shift", ShiftRight: "R Shift",
+  ControlLeft: "L Ctrl", ControlRight: "R Ctrl", AltLeft: "L Alt", AltRight: "R Alt", ArrowUp: "\u2191", ArrowDown: "\u2193", ArrowLeft: "\u2190", ArrowRight: "\u2192",
+  NumpadDecimal: "Num .", Tab: "Tab", Backspace: "Backspace" };
+const keyName = code => KEY_NAMES[code] || code.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Numpad/, "Num ");
 
 function movePlayer(p, dt) {
   p.prevVx = p.vx; p.prevVz = p.vz;
@@ -5181,12 +5153,8 @@ function movePlayer(p, dt) {
 function readNudgeInput() {
   let nx = 0, nz = 0;
   // Looking from -Z toward +Z: screen-left is +X, screen-right is -X
-  // In split screen the arrow keys belong to P2 (see readNudgeInputP2)
-  const arrows = game.mode !== "duo";
-  if (keys.has("KeyA") || (arrows && keys.has("ArrowLeft")) || wii.dpL) nx += 1;
-  if (keys.has("KeyD") || (arrows && keys.has("ArrowRight")) || wii.dpR) nx -= 1;
-  if (keys.has("KeyW") || (arrows && keys.has("ArrowUp")) || wii.dpU) nz += 1;
-  if (keys.has("KeyS") || (arrows && keys.has("ArrowDown")) || wii.dpD) nz -= 1;
+  // Keys, Wii D-pad and gamepad for whichever devices belong to P1 (Settings > Controls)
+  [nx, nz] = keyNudge(1);
   const pad = padFor(1);
   if (pad) { nx += pad.nx; nz += pad.nz; }
   return [clamp(nx, -1, 1), clamp(nz, -1, 1)];
@@ -5194,10 +5162,7 @@ function readNudgeInput() {
 // P2 nudge, in P2's own (mirrored) frame: screen-left / up mean the same as for P1
 function readNudgeInputP2() {
   let nx = 0, nz = 0;
-  if (keys.has("ArrowLeft")) nx += 1;
-  if (keys.has("ArrowRight")) nx -= 1;
-  if (keys.has("ArrowUp")) nz += 1;
-  if (keys.has("ArrowDown")) nz -= 1;
+  [nx, nz] = keyNudge(2);
   const pad = padFor(2);
   if (pad) { nx += pad.nx; nz += pad.nz; }
   return [clamp(nx, -1, 1), clamp(nz, -1, 1)];
@@ -5613,7 +5578,7 @@ function showTrainEnd() {
   $("againBtn").onclick = startTraining;
   $("homeBtn").onclick = showTitle;
   $("overlay").hidden = false; $("hint").hidden = true;
-  sfx.point(true, true, false); sfx.crowdReact("cheer", 1.0);
+  sfx.point(true, true, false);
 }
 
 function startMatch() {
@@ -5656,7 +5621,7 @@ function duoP2Swing(power, intent) {
   setHint();
 }
 // Route a swing to the player who owns this input (1 = P1 / near court, 2 = P2 / far court)
-function swingFor(player, power, intent) { if (player === 2) duoP2Swing(power, intent); else humanSwing(power, intent); }
+function swingFor(player, power, intent) { if (!player) return; if (player === 2) duoP2Swing(power, intent); else humanSwing(power, intent); }
 const lastSwingFor = player => player === 2 && game.mode === "duo" ? net.lastSwingB : game.lastSwing;
 function showDuoEnd() {
   const w = game.winner, who = w === 0 ? "P1" : "P2";
@@ -5685,7 +5650,10 @@ const ptrSamples = new Map();
 let clickDownT = 0, clickBtn = 0, clickStartY = 0, clickPlayer = 1;
 // Which player a screen position belongs to: in split screen the right half is P2
 function playerAt(clientX) {
+  const o = controls.owners.mouse;
+  if (o === 0) return 0;
   if (game.mode !== "duo") return 1;
+  if (o !== "split") return o === 2 ? 2 : 1;
   const r = cv.getBoundingClientRect();
   return clientX - r.left > r.width / 2 ? 2 : 1;
 }
@@ -5733,6 +5701,7 @@ cv.addEventListener("pointerup", e => {
 });
 
 window.addEventListener("keydown", e => {
+  if (rebinding) { e.preventDefault(); finishRebind(e.code); return; }
   const typing = e.target && e.target.tagName === "INPUT";
   if (typing) return; // let the LAN name / address fields receive keys normally
   keys.add(e.code);
@@ -5758,16 +5727,13 @@ window.addEventListener("keydown", e => {
   }
   if (!$("overlay").hidden) return;
   if (game.mode === "golf") { golfKey(e, true); return; }
-  if (game.mode === "duo") {
-    // Split screen P2 keys (right side of the keyboard); arrows nudge P2 in readNudgeInputP2
-    if (e.code.startsWith("Arrow")) { e.preventDefault(); return; }
-    if (e.code === "Enter" || e.code === "NumpadEnter") { e.preventDefault(); duoP2Swing(0.76, "drive"); return; }
-    if (e.code === "Slash" || e.code === "ShiftRight" || e.code === "Numpad0") { e.preventDefault(); duoP2Swing(0.72, "slice"); return; }
-    if (e.code === "Period" || e.code === "NumpadDecimal") { e.preventDefault(); duoP2Swing(0.70, "lob"); return; }
-  }
-  if (e.code === "Space") { e.preventDefault(); humanSwing(0.76, e.shiftKey && !keys.has("ShiftRight") ? "slice" : "drive"); }
-  else if (e.code === "KeyX" || e.code === "ShiftLeft" || e.code === "ShiftRight") { e.preventDefault(); humanSwing(0.72, "slice"); }
-  else if (e.code === "KeyC") { e.preventDefault(); humanSwing(0.70, "lob"); }
+  // Keyboard sets (remappable under Settings > Controls); movement keys are read every frame in keyNudge
+  const ka = keyAction(e.code);
+  if (!ka) return;
+  e.preventDefault();
+  if (ka.action === "drive") swingFor(ka.player, 0.76, "drive");
+  else if (ka.action === "slice") swingFor(ka.player, 0.72, "slice");
+  else if (ka.action === "lob") swingFor(ka.player, 0.70, "lob");
 });
 window.addEventListener("keyup", e => {
   keys.delete(e.code);
@@ -5784,9 +5750,10 @@ function pollGamepads() {
   if (!navigator.getGamepads || game.mode === "golf") return;
   let list;
   try { list = [...navigator.getGamepads()].filter(p => p && p.connected); } catch { return; }
-  const owners = game.mode === "duo" ? (list.length >= 2 ? [1, 2] : [2]) : [1];
+  const auto = game.mode === "duo" ? (list.length >= 2 ? [1, 2] : [2]) : [1, 1];
   list.forEach((pad, i) => {
-    const player = owners[i];
+    const o = i < 2 ? controls.owners["pad" + i] : 0;
+    const player = o === "auto" ? auto[i] : o === 0 ? 0 : game.mode !== "duo" ? 1 : o;
     const btn = k => !!(pad.buttons[k] && (pad.buttons[k].pressed || pad.buttons[k].value > 0.5));
     const prev = padPrev.get(pad.index) || [];
     const now = pad.buttons.map((_, k) => btn(k));
@@ -5884,8 +5851,8 @@ function onWii(e) {
       else if (!net.ws) startMatch();
     }
     else if (game.mode === "golf") golfWiiButton("A");
-    else if (game.phase === "serveReady") humanSwing(0, "drive");
-    else if (game.phase === "rally" || game.phase === "training") { game.lobArmed = !game.lobArmed; updateTelemetry(); }
+    else if (game.phase === "serveReady") swingFor(ownerPlayer("wii"), 0, "drive");
+    else if ((game.phase === "rally" || game.phase === "training") && ownerPlayer("wii") === 1) { game.lobArmed = !game.lobArmed; updateTelemetry(); }
   }
   if (game.mode === "golf" && $("overlay").hidden) golfWiiDpad(wii.dpL, wii.dpR, wii.dpU, wii.dpD, !!(b1 & 0x02));
   if (pauseBtn && !wii.pWas && game.phase !== "title" && game.phase !== "matchOver" && game.phase !== "trainOver" && game.phase !== "golfOver") {
@@ -5917,7 +5884,7 @@ function onWii(e) {
         const gln = Math.hypot(wii.g.x, wii.g.y, wii.g.z) || 1;
         const up = ((wii.sumX * wii.g.x + wii.sumY * wii.g.y + wii.sumZ * wii.g.z) / (wii.sumN * gln));
         const intent = wii.bHeld || up < -0.55 ? "slice" : "drive";
-        humanSwing(clamp((wii.peak - 1.55) / 3.1, 0.15, 1), intent);
+        swingFor(ownerPlayer("wii"), clamp((wii.peak - 1.55) / 3.1, 0.15, 1), intent);
         wii.state = "cool";
       } else wii.state = "idle";
     }
@@ -5948,6 +5915,93 @@ const placeSettings = () => {
 };
 new MutationObserver(placeSettings).observe($("card"), { childList: true });
 placeSettings();
+
+// ---------- Controls screen: who uses which device, keyboard remapping ----------
+let rebinding = null, controlsBack = null;
+const ctlBtn = document.createElement("button");
+ctlBtn.className = "btn"; ctlBtn.type = "button"; ctlBtn.id = "ctlBtn"; ctlBtn.innerHTML = '<span class="lbl">Controls</span>';
+settingsPanel.insertBefore(ctlBtn, settingsPanel.firstChild);
+ctlBtn.onclick = () => {
+  sfx.ui();
+  controlsBack = game.mode === "net" && game.phase !== "title" ? showNetMenu : game.paused ? showPause : showTitle;
+  showControls();
+};
+const DEVICES = [
+  { id: "kb0", name: "Keyboard · left keys", opts: [1, 2, 0] },
+  { id: "kb1", name: "Keyboard · right keys", opts: [1, 2, 0] },
+  { id: "mouse", name: "Mouse / touch", opts: ["split", 1, 2, 0] },
+  { id: "pad0", name: "Gamepad 1", opts: ["auto", 1, 2, 0] },
+  { id: "pad1", name: "Gamepad 2", opts: ["auto", 1, 2, 0] },
+  { id: "wii", name: "Wii Remote", opts: [1, 2, 0] }
+];
+const OPT_LABEL = { split: "Split", auto: "Auto", 1: "P1", 2: "P2", 0: "Off" };
+function deviceNote(d) {
+  const b = controls.binds;
+  if (d.id === "kb0" || d.id === "kb1") {
+    const s = b[d.id === "kb0" ? 0 : 1];
+    return ["drive", "slice", "lob"].map(a => keyName(s[a][0] || "?")).join(" · ") + " · " + ["up", "left", "down", "right"].map(a => keyName(s[a][0] || "?")).join("");
+  }
+  if (d.id === "mouse") return "Split: left half of the screen is P1, right half P2";
+  if (d.id === "wii") return wii.dev ? "Connected" : "Not connected (connect it from Settings)";
+  let pads = [];
+  try { pads = [...navigator.getGamepads()].filter(p => p && p.connected); } catch {}
+  const p = pads[d.id === "pad0" ? 0 : 1];
+  return p ? "Connected: " + p.id.replace(/\s*\(.*$/, "").slice(0, 34) : "Not connected (press a button to wake it)" + (d.id === "pad0" ? " · Auto: P1, or P2 in split screen when it's the only pad" : "");
+}
+function showControls() {
+  rebinding = null;
+  const keyCell = (s, a) => `<button type="button" data-set="${s}" data-act="${a}">${controls.binds[s][a].map(keyName).join(" / ") || "—"}</button>`;
+  $("card").innerHTML = `
+    <div class="eyebrow">Settings</div>
+    <h1>Controls</h1>
+    <p class="lede">Pick who uses each controller. In split screen <b>P1</b> plays the near court (left half) and <b>P2</b> the far court (right half). Outside split screen every controller that isn't <b>Off</b> plays as you.</p>
+    <div class="ctl-rows">${DEVICES.map(d => `
+      <div class="ctl-row"><div><b>${d.name}</b><span class="note">${escHtml(deviceNote(d))}</span></div>
+        <div class="seg" role="group" aria-label="${d.name}">${d.opts.map(o => `<button type="button" data-dev="${d.id}" data-opt="${o}" aria-pressed="${controls.owners[d.id] === o}">${OPT_LABEL[o]}</button>`).join("")}</div>
+      </div>`).join("")}
+    </div>
+    <div class="sec-lbl">Keyboard keys</div>
+    <table class="keymap"><tr><th></th><th>Left keys</th><th>Right keys</th></tr>
+      ${KEY_ACTIONS.map(a => `<tr><td>${ACTION_LABEL[a]}</td><td>${keyCell(0, a)}</td><td>${keyCell(1, a)}</td></tr>`).join("")}
+    </table>
+    <p class="note">Click a key, then press the new one (Esc cancels). A key can only belong to one action.</p>
+    <dl class="controls">
+      <dt>Gamepad</dt><dd><b>A</b> / RT drive · <b>B</b> / LT slice · <b>X</b> / <b>Y</b> lob · left stick or D-pad move · <b>Start</b> pause</dd>
+      <dt>Wii Remote</dt><dd>Swing for drive / topspin · hold <b>B</b> slice · <b>A</b> toss / arm a lob · <b>D-pad</b> move · <b>+</b> pause</dd>
+      <dt>Mouse / touch</dt><dd>Flick across the screen (up = topspin, down = slice) or click &amp; hold to charge · right-click slice</dd>
+    </dl>
+    <div class="row">
+      <button class="play" id="ctlDone" type="button">Done</button>
+      <button class="play ghost" id="ctlReset" type="button">Reset to defaults</button>
+    </div>`;
+  document.querySelectorAll("[data-dev]").forEach(b => b.onclick = () => {
+    sfx.ui();
+    const o = b.dataset.opt, v = o === "split" || o === "auto" ? o : +o;
+    controls.owners[b.dataset.dev] = v; saveControls(); showControls();
+  });
+  document.querySelectorAll(".keymap button").forEach(b => b.onclick = () => {
+    sfx.ui();
+    document.querySelectorAll(".keymap button.wait").forEach(x => { x.classList.remove("wait"); });
+    rebinding = { set: +b.dataset.set, act: b.dataset.act, el: b };
+    b.classList.add("wait"); b.textContent = "Press a key…";
+  });
+  $("ctlDone").onclick = () => { sfx.ui(); rebinding = null; (controlsBack || showTitle)(); };
+  $("ctlReset").onclick = () => {
+    sfx.ui();
+    controls.owners = { ...DEFAULT_OWNERS }; controls.binds = JSON.parse(JSON.stringify(DEFAULT_BINDS));
+    saveControls(); showControls();
+  };
+  $("overlay").hidden = false;
+}
+function finishRebind(code) {
+  const r = rebinding; rebinding = null;
+  if (code !== "Escape") {
+    for (const s of controls.binds) for (const a of KEY_ACTIONS) s[a] = s[a].filter(k => k !== code); // one action per key
+    controls.binds[r.set][r.act] = [code];
+    saveControls();
+  }
+  showControls();
+}
 $("wiiBtn").onclick = () => { initAudio(); connectWii(true); };
 $("sndBtn").onclick = () => {
   initAudio(); muted = !muted;

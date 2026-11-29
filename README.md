@@ -57,11 +57,11 @@ Pick a court under **Court** on the main menu, or switch it from **Settings** in
 
 Every court has the same lines, net and physics, and works with all three lighting presets. In a LAN match the guest plays on the host's court.
 
-### Crowd and settings (test version)
+### Settings and controls (test version)
 
-The crowd reacts to every point: cheers, applause and whistles when you win one, polite applause when the CPU does (an "aww" if it takes a game), and an "ooh" on faults and long rallies. Big points, aces and long rallies get louder reactions, and the stadium crowd is louder than the rooftop one.
+The screen only shows the score, FPS and **Menu**. Controls, Wii Remote, court, sky, graphics quality and sound are under **Settings** on the main menu and in the pause menu (Esc).
 
-The screen only shows the score, FPS and **Menu**. Wii Remote, court, sky, graphics quality and sound are under **Settings** on the main menu and in the pause menu (Esc).
+**Settings > Controls** sets who uses each controller (left keyboard keys, right keyboard keys, mouse/touch, gamepad 1, gamepad 2, Wii Remote): **P1**, **P2** or **Off**. Mouse/touch can also **Split** the screen between the players, and gamepads can be **Auto** (the defaults described below). Outside split screen, every controller that isn't Off plays as you. You can also remap every keyboard key for both players. Choices are saved, and **Reset to defaults** restores them.
 
 ### Split screen (test version)
 
@@ -72,7 +72,7 @@ The test version also has **Split Screen (2P)** on the main menu: two players on
 | P1 (left) | **Space** drive · **X / Left Shift** slice · **C** lob · **WASD** nudge | Flick or click on the left half | With two pads, the first pad |
 | P2 (right) | **Enter** drive · **/** or **Right Shift** slice · **.** lob · **Arrows** nudge | Flick or click on the right half | One pad plays P2; with two pads, the second |
 
-Gamepads: **A** drive · **B** slice · **X / Y** lob · left stick or D-pad nudge · **Start** pause. Outside split screen a gamepad plays as you. The Wii Remote always plays P1. Split screen draws the scene twice, so if it stutters, switch the top-right quality button to Balanced or Fast.
+Gamepads: **A** drive · **B** slice · **X / Y** lob · left stick or D-pad nudge · **Start** pause. These are the defaults; change them under **Settings > Controls** (for example, give the Wii Remote to P2). Split screen draws the scene twice, so if it stutters, set the quality in **Settings** to Balanced or Fast.
 
 - **Rebuild from the script:** double-click `Build-Models.bat`, or run `blender -b --factory-startup -P models/build_models.py`
 - **Edit by hand:** open `models/lagoon-models.blend` in Blender, change the models (keep their object names), save, then run `Build-Models.bat --from-blend`
