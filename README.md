@@ -45,6 +45,18 @@ The server uses port 8765 (`python3 lagoon-server.py 9000` picks another port). 
 
 - **Play it:** open `lagoon-open-3d-models.html`, or with the LAN server running browse to `http://<host-address>:8765/models`. LAN matches work between the two versions.
 
+### Court environments (test version)
+
+Pick a court under **Court** on the main menu, or cycle it any time with the **Court** button in the top-right bar. The choice is remembered.
+
+| Court | What's there |
+| --- | --- |
+| **Lagoon Pier** | The original floating pier with palms, islands, sailboats and the lighthouse |
+| **Classic Lawn** | Striped grass court with worn baselines, ivy-covered walls, a packed two-tier stadium, floodlights and a live scoreboard |
+| **City Courts** | Blue hard court inside a chain-link fence, aluminium bleachers, a graffiti practice wall, streetlights, parked cars and a skyline whose windows light up at dusk |
+
+Every court has the same lines, net and physics, and works with all three lighting presets. In a LAN match the guest plays on the host's court.
+
 ### Split screen (test version)
 
 The test version also has **Split Screen (2P)** on the main menu: two players on one computer, P1 on the left half (near court) and P2 on the right half (far court), first to 3 games.

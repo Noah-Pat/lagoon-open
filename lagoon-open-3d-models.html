@@ -125,6 +125,9 @@ h1{font-family:var(--display);font-weight:400;font-size:clamp(42px,8.5vw,60px);l
 .opp-crown{font-size:14px;color:var(--sun)}
 .opp-tier{font-size:10px;letter-spacing:.1em;text-transform:uppercase;font-weight:800;color:var(--cyan)}
 .opp-desc{font-size:11.5px;color:var(--ink-dim);line-height:1.3}
+.sec-lbl{font-size:10px;letter-spacing:.16em;text-transform:uppercase;font-weight:800;color:var(--ink-dim);margin:2px 0 -6px}
+.venue-card{padding:9px 11px 9px}
+.venue-card .opp-nm{font-size:17px}
 
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .seg{display:inline-flex;background:rgba(255,248,236,.08);border-radius:999px;padding:3px}
@@ -209,6 +212,7 @@ h1{font-family:var(--display);font-weight:400;font-size:clamp(42px,8.5vw,60px);l
   <div id="tools">
     <div id="fpsTag" class="chip" hidden>60 FPS</div>
     <button class="btn" id="wiiBtn" type="button" title="Connect Wii Remote via WebHID"><span class="led" id="wiiLed"></span><span class="lbl" id="wiiLbl">Wii Remote</span></button>
+    <button class="btn" id="venueBtn" type="button" title="Cycle court environment"><span class="lbl" id="venueLbl">Court: Lagoon</span></button>
     <button class="btn" id="skyBtn" type="button" title="Cycle lighting preset"><span class="lbl" id="skyLbl">Sky: Auto</span></button>
     <button class="btn" id="qualBtn" type="button" title="Graphics quality"><span class="lbl" id="qualLbl">Ultra</span></button>
     <button class="btn" id="sndBtn" type="button" aria-pressed="true"><span class="lbl" id="sndLbl">Sound</span></button>
@@ -2177,11 +2181,6 @@ function buildPierDetailsGeo() {
     b.addBox(bx, 0.22, bz + 0.75, 0.18, 0.22, 0.04, darkWood);
   }
   for (const [ox, oz] of [[8.5, NET + 2.4], [-8.5, NET - 2.6]]) b.addCyl(ox, 0, oz, 0.04, 0.035, 0, 2.65, 10, cream);
-  b.addCyl(-POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
-  b.addCyl(POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
-  b.addSphere(-POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
-  b.addSphere(POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
-  b.addBox(0, NETH * 0.5, NET, 0.035, NETH * 0.5, 0.015, [0.94, 0.92, 0.86]);
   for (const [lx, lz] of LANTERN_XZ) {
     b.addCyl(lx, 0, lz, 0.09, 0.06, 0, 3.35, 12, darkWood);
     b.addBox(lx - Math.sign(lx) * 0.22, 3.25, lz, 0.28, 0.04, 0.04, darkWood);
@@ -2192,6 +2191,17 @@ function buildPierDetailsGeo() {
     b.addCyl(px, 0, pz, 0.58, 0.72, 0, 0.72, 18, pot);
     b.addCyl(px, 0, pz, 0.64, 0.64, 0.66, 0.71, 18, soil);
   }
+  return b.build();
+}
+
+// Net posts and centre strap: shared by every court environment
+function buildNetPostsGeo() {
+  const b = new MeshBuilder();
+  b.addCyl(-POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
+  b.addCyl(POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
+  b.addSphere(-POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
+  b.addSphere(POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
+  b.addBox(0, NETH * 0.5, NET, 0.035, NETH * 0.5, 0.015, [0.94, 0.92, 0.86]);
   return b.build();
 }
 
@@ -2381,6 +2391,7 @@ const GEO = {
   court: buildCourtGeo(),
   pier: buildPrim(b => b.addBox(0, -0.22, 12.0, 13.0, 0.22, 18.0, WHITE, 2.4)),
   pierDetails: buildPierDetailsGeo(),
+  netPosts: buildNetPostsGeo(),
   umbrellaGold: MDL.umbrella_gold || buildUmbrellaGeo([0.98, 0.74, 0.18]),
   umbrellaTeal: MDL.umbrella_teal || buildUmbrellaGeo([0.18, 0.72, 0.68]),
   net: buildNetGeo(),
@@ -2434,6 +2445,8 @@ const vcMat = (rough = 0.75, extra = {}) => new THREE.MeshStandardMaterial({ ver
 // World groups: everything tennis lives in tennisWorld; golf builds its own golfWorld. Sky + water are shared.
 const tennisWorld = new THREE.Group(); scene.add(tennisWorld);
 const golfWorld = new THREE.Group(); golfWorld.visible = false; scene.add(golfWorld);
+// Lagoon-only scenery (pier, islands, palms, boats...). The other court environments build their own groups (section 5b).
+const lagoonWorld = new THREE.Group(); tennisWorld.add(lagoonWorld);
 function addMesh(geo, mat, parent = tennisWorld, cast = true, recv = true) {
   const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = recv; parent.add(m); return m;
 }
@@ -2497,14 +2510,15 @@ let envRT = null;
 // Court, pier deck, details, islands
 const courtMat = new THREE.MeshStandardMaterial({ map: TEX.court.map, roughnessMap: TEX.court.rough, normalMap: TEX.court.normal, roughness: 1, metalness: 0 });
 courtMat.normalScale.set(0.6, 0.6);
-addMesh(GEO.court, courtMat, tennisWorld, false, true);
+addMesh(GEO.court, courtMat, lagoonWorld, false, true);
 const pierMat = new THREE.MeshStandardMaterial({ map: TEX.pier.map, normalMap: TEX.pier.normal, roughness: 0.78, metalness: 0 });
-addMesh(GEO.pier, pierMat);
-addMesh(GEO.pierDetails, vcMat(0.74));
+addMesh(GEO.pier, pierMat, lagoonWorld);
+addMesh(GEO.pierDetails, vcMat(0.74), lagoonWorld);
+addMesh(GEO.netPosts, vcMat(0.6));
 const umbrellaMat = vcMat(0.8, { side: THREE.DoubleSide });
-const umb1 = addMesh(GEO.umbrellaGold, umbrellaMat); umb1.position.set(8.5, 0, NET + 2.4);
-const umb2 = addMesh(GEO.umbrellaTeal, umbrellaMat); umb2.position.set(-8.5, 0, NET - 2.6);
-addMesh(GEO.islands, vcMat(0.95), tennisWorld, false, true);
+const umb1 = addMesh(GEO.umbrellaGold, umbrellaMat, lagoonWorld); umb1.position.set(8.5, 0, NET + 2.4);
+const umb2 = addMesh(GEO.umbrellaTeal, umbrellaMat, lagoonWorld); umb2.position.set(-8.5, 0, NET - 2.6);
+addMesh(GEO.islands, vcMat(0.95), lagoonWorld, false, true);
 
 // Net (alpha-cut weave, CPU-deformed so its shadow ripples with it)
 const netMat = new THREE.MeshStandardMaterial({ map: TEX.net, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.9 });
@@ -2535,7 +2549,7 @@ function deformNet(t) {
 // Palms: 4 swaying pier palms + instanced palms on the islands
 const palmMat = vcMat(0.78, { side: THREE.DoubleSide });
 const palmPos = [[-11.2, 27.8, 0.4], [11.2, 27.8, -2.5], [-11.6, -4.4, 0.9], [11.6, -4.4, -2.1]];
-const palms = palmPos.map(([px, pz, ry]) => { const m = addMesh(GEO.palm, palmMat); m.position.set(px, 0, pz); m.rotation.order = "YXZ"; m.rotation.y = ry; return m; });
+const palms = palmPos.map(([px, pz, ry]) => { const m = addMesh(GEO.palm, palmMat, lagoonWorld); m.position.set(px, 0, pz); m.rotation.order = "YXZ"; m.rotation.y = ry; return m; });
 {
   const spots = [];
   ISLANDS.forEach((def, k) => {
@@ -2551,7 +2565,7 @@ const palms = palmPos.map(([px, pz, ry]) => { const m = addMesh(GEO.palm, palmMa
     m4.compose(new THREE.Vector3(s[0], s[1] - 0.4, s[2]), q, new THREE.Vector3(s[3], s[3], s[3]));
     inst.setMatrixAt(i, m4);
   });
-  tennisWorld.add(inst);
+  lagoonWorld.add(inst);
 }
 
 // Distant island lighthouse
@@ -2568,15 +2582,15 @@ else {
   lighthouse.userData.lamp = addMesh(new THREE.CylinderGeometry(0.5, 0.5, 0.75, 20), new THREE.MeshStandardMaterial({ color: 0xffe9b0, emissive: 0xffd27a, emissiveIntensity: 1 }), lighthouse, false, false);
   lighthouse.userData.lamp.position.y = 7.5;
   lighthouse.position.set(48, 7.6, 98);
-  tennisWorld.add(lighthouse);
+  lagoonWorld.add(lighthouse);
 }
 
 // Lantern globes, boats, gulls
 const lanternMat = new THREE.MeshStandardMaterial({ color: rgb([1.0, 0.74, 0.34]), emissive: rgb([1.0, 0.74, 0.34]), emissiveIntensity: 1, roughness: 0.2 });
-LANTERN_XZ.forEach(([lx, lz]) => { const m = addMesh(GEO.sphere, lanternMat, tennisWorld, false, false); m.position.set(lx - Math.sign(lx) * 0.42, 3.04, lz); m.scale.set(0.13, 0.17, 0.13); });
+LANTERN_XZ.forEach(([lx, lz]) => { const m = addMesh(GEO.sphere, lanternMat, lagoonWorld, false, false); m.position.set(lx - Math.sign(lx) * 0.42, 3.04, lz); m.scale.set(0.13, 0.17, 0.13); });
 const boats = [{ x: -34, z: 54, s: 1.35, dir: 1, sp: 0.7 }, { x: 42, z: 72, s: 1.15, dir: -1, sp: 0.5 }];
 const sailMat = vcMat(0.65, { side: THREE.DoubleSide });
-boats.forEach(bt => { bt.mesh = addMesh(GEO.sailboat, sailMat, tennisWorld, false, false); bt.mesh.rotation.order = "YXZ"; bt.mesh.scale.setScalar(bt.s); });
+boats.forEach(bt => { bt.mesh = addMesh(GEO.sailboat, sailMat, lagoonWorld, false, false); bt.mesh.rotation.order = "YXZ"; bt.mesh.scale.setScalar(bt.s); });
 const gullMat = stdMat([0.96, 0.95, 0.92], 0.8, { side: THREE.DoubleSide });
 const gulls = Array.from({ length: 6 }, (_, i) => {
   const g = { r: 22 + i * 7, h: 11 + (i % 3) * 3.5, ph: i * 1.3, sp: 0.16 + i * 0.025, cz: 22 + i * 6, grp: new THREE.Group() };
@@ -2585,7 +2599,7 @@ const gulls = Array.from({ length: 6 }, (_, i) => {
   const head = addMesh(GEO.sphereLo, gullMat, g.grp, false, false); head.scale.set(0.07, 0.07, 0.08); head.position.set(0, 0.04, 0.3);
   g.w1 = addMesh(GEO.gullWing, gullMat, g.grp, false, false); g.w1.rotation.order = "YXZ";
   g.w2 = addMesh(GEO.gullWing, gullMat, g.grp, false, false); g.w2.rotation.order = "YXZ";
-  tennisWorld.add(g.grp);
+  lagoonWorld.add(g.grp);
   return g;
 });
 
@@ -2599,6 +2613,557 @@ const ringMeshes = Array.from({ length: 4 }, () => {
 const ballMat = new THREE.MeshPhysicalMaterial({ map: TEX.ball, roughness: 0.9, sheen: 1.0, sheenRoughness: 0.45, sheenColor: new THREE.Color(0.9, 1.0, 0.35), emissive: 0xffffff, emissiveMap: TEX.ball, emissiveIntensity: 0 });
 const ballMesh = addMesh(GEO.ball, ballMat);
 ballMesh.rotation.order = "YXZ";
+
+// =========================================================================
+// 5b. COURT ENVIRONMENTS: LAGOON PIER · CLASSIC LAWN · CITY COURTS
+// =========================================================================
+// The lagoon scenery lives in lagoonWorld (built above). The other two are built the first time they are picked.
+// Court lines, net and crowd seat positions are identical everywhere, so play and LAN matches are unchanged.
+
+// Non-square height map -> normal map
+function heightNormalTexRect(hgt, SW, SH, strength) {
+  const c = document.createElement("canvas"); c.width = SW; c.height = SH;
+  const g = c.getContext("2d"), img = g.createImageData(SW, SH), d = img.data;
+  for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+    const xl = x > 0 ? x - 1 : x, xr = x < SW - 1 ? x + 1 : x, yu = y > 0 ? y - 1 : y, yd = y < SH - 1 ? y + 1 : y;
+    const nx = (hgt[y * SW + xl] - hgt[y * SW + xr]) * strength;
+    const ny = (hgt[yd * SW + x] - hgt[yu * SW + x]) * strength;
+    const il = 1 / Math.hypot(nx, ny, 1), i = (y * SW + x) * 4;
+    d[i] = (nx * il * 0.5 + 0.5) * 255; d[i + 1] = (ny * il * 0.5 + 0.5) * 255; d[i + 2] = (il * 0.5 + 0.5) * 255; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return canvasTex(c, THREE.ClampToEdgeWrapping, false);
+}
+
+// Court floor texture covering the world rect [x0,x1] x [z0,z1]; o.surf paints each texel, o.decorate draws on top
+function mkSurfaceTex(o) {
+  const { x0, x1, z0, z1, SW, SH } = o, spanX = x1 - x0, spanZ = z1 - z0;
+  const c = document.createElement("canvas"); c.width = SW; c.height = SH;
+  const g = c.getContext("2d"), img = g.createImageData(SW, SH), d = img.data;
+  const rc = document.createElement("canvas"); rc.width = SW; rc.height = SH;
+  const rgx = rc.getContext("2d"), rimg = rgx.createImageData(SW, SH), rd = rimg.data;
+  const hgt = new Float32Array(SW * SH), out = [0, 0, 0, 0, 0];
+  const txX = spanX / SW, txZ = spanZ / SH;
+  const cov = (dist, hw, tx) => clamp((hw - Math.abs(dist)) / tx + 0.5, 0, 1);
+  for (let py = 0; py < SH; py++) {
+    const z = z0 + (1 - (py + 0.5) / SH) * spanZ;
+    for (let px = 0; px < SW; px++) {
+      const x = x0 + ((px + 0.5) / SW) * spanX;
+      const inPlay = Math.abs(x) <= DW && z >= 0 && z <= L;
+      o.surf(x, z, inPlay, px, py, out);
+      let r = out[0], gr = out[1], b = out[2];
+      let lc = 0;
+      if (z >= -0.04 && z <= L + 0.04) lc = Math.max(lc, cov(Math.abs(x) - DW, 0.035, txX), cov(Math.abs(x) - HW, 0.032, txX));
+      if (Math.abs(x) <= DW + 0.04) lc = Math.max(lc, cov(z, 0.048, txZ), cov(z - L, 0.048, txZ));
+      if (Math.abs(x) <= HW + 0.03) lc = Math.max(lc, cov(z - (NET - SVC), 0.032, txZ), cov(z - (NET + SVC), 0.032, txZ));
+      if (z >= NET - SVC - 0.03 && z <= NET + SVC + 0.03) lc = Math.max(lc, cov(x, 0.032, txX));
+      if ((z >= 0 && z <= 0.34) || (z >= L - 0.34 && z <= L)) lc = Math.max(lc, cov(x, 0.032, txX));
+      if (lc > 0) {
+        lc *= o.lineWear ? o.lineWear(x, z) : 1;
+        r = lerp(r, o.lineCol[0], lc); gr = lerp(gr, o.lineCol[1], lc); b = lerp(b, o.lineCol[2], lc);
+      }
+      const idx = (py * SW + px) * 4;
+      d[idx] = clamp(r, 0, 255); d[idx + 1] = clamp(gr, 0, 255); d[idx + 2] = clamp(b, 0, 255); d[idx + 3] = 255;
+      hgt[py * SW + px] = out[4] + lc * 0.4;
+      const rough = clamp(lerp(out[3], o.lineRough, lc), 0, 1) * 255;
+      rd[idx] = rd[idx + 1] = rd[idx + 2] = rough; rd[idx + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  rgx.putImageData(rimg, 0, 0);
+  if (o.decorate) o.decorate(g, (x, z) => [((x - x0) / spanX) * SW, (1 - (z - z0) / spanZ) * SH], SW / spanX, SH / spanZ);
+  return {
+    map: canvasTex(c, THREE.ClampToEdgeWrapping, true),
+    rough: canvasTex(rc, THREE.ClampToEdgeWrapping, false),
+    normal: heightNormalTexRect(hgt, SW, SH, o.normalK)
+  };
+}
+function buildFloorGeo(x0, x1, z0, z1, y = 0.015) {
+  const b = new MeshBuilder();
+  const v0 = b.vert(x0, y, z0, 0, 1, 0, 0, 0, WHITE), v1 = b.vert(x1, y, z0, 0, 1, 0, 1, 0, WHITE);
+  const v2 = b.vert(x1, y, z1, 0, 1, 0, 1, 1, WHITE), v3 = b.vert(x0, y, z1, 0, 1, 0, 0, 1, WHITE);
+  b.quad(v0, v3, v2, v1);
+  return b.build();
+}
+function floorMesh(tex, geo, parent, normalScale = 0.6) {
+  const m = new THREE.MeshStandardMaterial({ map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, roughness: 1, metalness: 0 });
+  m.normalScale.set(normalScale, normalScale);
+  return addMesh(geo, m, parent, false, true);
+}
+// Flat quad (any orientation) given 4 corners, for fences and ground strips
+function addQuad(b, p0, p1, p2, p3, n, col, uv = [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+  const v = [p0, p1, p2, p3].map((p, k) => b.vert(p[0], p[1], p[2], n[0], n[1], n[2], uv[k][0], uv[k][1], col));
+  b.quad(v[0], v[1], v[2], v[3]);
+}
+// Static stadium spectator (one box body + low-poly head), cheap enough for a couple of thousand
+const FAN_SHIRTS = [[0.92, 0.92, 0.88], [0.18, 0.28, 0.52], [0.72, 0.18, 0.16], [0.95, 0.78, 0.28], [0.26, 0.52, 0.38], [0.52, 0.54, 0.6],
+  [0.86, 0.52, 0.64], [0.12, 0.12, 0.14], [0.58, 0.74, 0.9], [0.95, 0.95, 0.95], [0.44, 0.24, 0.5]];
+const FAN_SKINS = [[0.76, 0.50, 0.32], [0.55, 0.30, 0.16], [0.88, 0.64, 0.46], [0.36, 0.18, 0.09], [0.68, 0.42, 0.24]];
+const FAN_HATS = [[0.95, 0.94, 0.88], [0.86, 0.74, 0.48], [0.14, 0.2, 0.36]];
+function addFan(b, x, y, z, facesX, i) {
+  const sh = FAN_SHIRTS[Math.floor(ihash(i, 3) * FAN_SHIRTS.length)], sk = FAN_SKINS[Math.floor(ihash(i, 5) * FAN_SKINS.length)];
+  const lean = (ihash(i, 9) - 0.5) * 0.06;
+  if (facesX) b.addBox(x, y + 0.27, z, 0.11, 0.24, 0.17, sh); else b.addBox(x, y + 0.27, z, 0.17, 0.24, 0.11, sh);
+  b.addSphere(x + (facesX ? lean : 0), y + 0.64, z + (facesX ? 0 : lean), 0.1, 0.115, 0.1, 6, 4, sk);
+  if (ihash(i, 11) < 0.22) b.addCyl(x, y + 0.72, z, 0.15, 0.1, 0, 0.07, 8, FAN_HATS[Math.floor(ihash(i, 13) * FAN_HATS.length)]);
+}
+function addTree(b, x, z, s, i, leaf) {
+  b.addCyl(x, 0, z, 0.32 * s, 0.22 * s, 0, 5.5 * s, 8, [0.24, 0.17, 0.11], false);
+  const n = 3 + Math.floor(ihash(i, 2) * 2);
+  for (let k = 0; k < n; k++) {
+    const a = ihash(i, k + 4) * TAU, rr = (0.6 + ihash(i, k + 9)) * s;
+    const c = leaf[Math.floor(ihash(i, k + 15) * leaf.length)];
+    b.addSphere(x + Math.cos(a) * rr * 1.2, (6.2 + ihash(i, k + 21) * 2.4) * s, z + Math.sin(a) * rr * 1.2, 2.3 * s, 2.0 * s, 2.3 * s, 8, 6, c);
+  }
+}
+// Umpire's high chair (shared design, recoloured per venue)
+function addUmpireChair(b, ux, uz, frame, seat, canopy) {
+  for (const dx of [-0.26, 0.26]) for (const dz of [-0.24, 0.24]) b.addCyl(ux + dx, 0, uz + dz, 0.03, 0.025, 0, 1.65, 10, frame);
+  b.addBox(ux, 1.66, uz, 0.30, 0.035, 0.28, seat);
+  b.addBox(ux - 0.26, 1.98, uz, 0.035, 0.32, 0.26, seat);
+  for (const y of [0.5, 0.95, 1.38]) b.addBox(ux, y, uz + 0.26, 0.28, 0.025, 0.05, frame);
+  b.addCyl(ux - 0.22, 0, uz - 0.22, 0.02, 0.02, 1.66, 2.55, 8, frame);
+  b.addCyl(ux - 0.22, 0, uz + 0.22, 0.02, 0.02, 1.66, 2.55, 8, frame);
+  if (canopy) b.addBox(ux, 2.58, uz, 0.48, 0.03, 0.42, canopy);
+}
+function addBench(b, bx, bz, seat, leg) {
+  b.addBox(bx, 0.45, bz, 0.22, 0.035, 0.95, seat);
+  b.addBox(bx + Math.sign(bx) * 0.18, 0.78, bz, 0.03, 0.12, 0.95, seat);
+  b.addBox(bx, 0.22, bz - 0.75, 0.18, 0.22, 0.04, leg);
+  b.addBox(bx, 0.22, bz + 0.75, 0.18, 0.22, 0.04, leg);
+}
+
+// ---------- CLASSIC LAWN: grass court, green walls, packed stadium, live scoreboard ----------
+const CLASSIC = { x0: -9.95, x1: 9.95, z0: -6.6, z1: L + 6.6 };
+let scoreboard = null;
+function mkClassicCourtTex() {
+  return mkSurfaceTex({
+    ...CLASSIC, SW: 1024, SH: 2048, normalK: 0.5, lineRough: 0.62, lineCol: [246, 246, 240],
+    surf(x, z, inPlay, px, py, out) {
+      const band = (Math.floor((z - NET) / 1.49 + 100.5) & 1) ? 1.08 : 0.93; // mowing stripes across the court
+      const fine = (ihash(px, py) - 0.5) * 16;
+      const blot = (vnoise2(x * 0.9, z * 0.9) - 0.5) * 14 + (vnoise2(x * 4.2, z * 4.2) - 0.5) * 8;
+      let r = 62 * band + fine * 0.55 + blot * 0.5, gr = 124 * band + fine + blot, b = 46 * band + fine * 0.35 + blot * 0.3;
+      // Worn, bare earth where players stand on the baselines and at the service T
+      let w = 0;
+      for (const bz of [-0.75, L + 0.75]) w = Math.max(w, Math.exp(-((x / 2.5) ** 2) - ((z - bz) / 1.3) ** 2));
+      for (const tz of [NET - SVC, NET + SVC]) w = Math.max(w, 0.32 * Math.exp(-((x / 1.3) ** 2) - ((z - tz) / 0.9) ** 2));
+      w = clamp(w * (0.5 + 0.7 * vnoise2(x * 2.3 + 7, z * 2.3)), 0, 0.9);
+      r = lerp(r, 170 + fine, w); gr = lerp(gr, 146 + fine * 0.8, w); b = lerp(b, 96 + fine * 0.5, w);
+      out[0] = r; out[1] = gr; out[2] = b;
+      out[3] = lerp(0.93, 0.82, w);
+      out[4] = fine * 0.05 + (vnoise2(x * 16, z * 16) - 0.5) * 0.7 - w * 0.3;
+    },
+    lineWear(x, z) {
+      let w = 0;
+      for (const bz of [-0.75, L + 0.75]) w = Math.max(w, Math.exp(-((x / 2.5) ** 2) - ((z - bz) / 1.3) ** 2));
+      return 1 - clamp(w, 0, 1) * 0.45 * (0.6 + 0.4 * vnoise2(x * 6, z * 6));
+    }
+  });
+}
+function mkScoreboardTex() {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 368;
+  const tex = canvasTex(c, THREE.ClampToEdgeWrapping, true);
+  return { c, g: c.getContext("2d"), tex };
+}
+function drawScoreboard() {
+  if (!scoreboard) return;
+  const { g, c, tex } = scoreboard, W2 = c.width, H2 = c.height;
+  g.fillStyle = "#0b3320"; g.fillRect(0, 0, W2, H2);
+  g.strokeStyle = "#d9b44a"; g.lineWidth = 10; g.strokeRect(10, 10, W2 - 20, H2 - 20);
+  g.fillStyle = "#d9b44a"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "900 54px 'Trebuchet MS','Arial Black',sans-serif";
+  g.fillText("THE CLASSIC LAWN", W2 / 2, 62);
+  g.fillStyle = "rgba(217,180,74,0.6)"; g.fillRect(40, 102, W2 - 80, 4);
+  g.font = "700 30px 'Trebuchet MS',sans-serif"; g.fillStyle = "#cfe3d4";
+  g.textAlign = "center"; g.fillText("GAMES", 700, 132); g.fillText("POINTS", 880, 132);
+  const rows = [[p1Name(), 0], [oppName(), 1]];
+  rows.forEach(([nm, i], k) => {
+    const y = 200 + k * 108;
+    g.textAlign = "left"; g.font = "900 62px 'Trebuchet MS','Arial Black',sans-serif"; g.fillStyle = "#f4f1e6";
+    g.fillText(String(nm).toUpperCase().slice(0, 12), 96, y);
+    if (game.server === i && game.phase !== "title") { g.fillStyle = "#e8d25a"; g.beginPath(); g.arc(60, y, 13, 0, TAU); g.fill(); }
+    g.textAlign = "center"; g.fillStyle = "#e8d25a";
+    g.fillText(String(game.games[i]), 700, y);
+    g.fillText(game.phase === "title" ? "0" : ptLabel(i), 880, y);
+  });
+  tex.needsUpdate = true;
+}
+function buildClassicVenue() {
+  const grp = new THREE.Group(); tennisWorld.add(grp);
+  floorMesh(mkClassicCourtTex(), buildFloorGeo(CLASSIC.x0, CLASSIC.x1, CLASSIC.z0, CLASSIC.z1), grp, 0.55);
+  const S = new MeshBuilder();   // big structures: receive shadows only (a low sun would put the whole court in shade)
+  const P = new MeshBuilder();   // courtside furniture: casts shadows
+  const wallG = [0.035, 0.15, 0.08], wallTop = [0.05, 0.2, 0.11], seatG = [0.07, 0.27, 0.15], conc = [0.42, 0.44, 0.40];
+  const trim = [0.92, 0.9, 0.84], purple = [0.36, 0.18, 0.44], dark = [0.03, 0.09, 0.05];
+  // Outfield grass to the horizon
+  addQuad(S, [-320, -0.01, -320], [-320, -0.01, 340], [320, -0.01, 340], [320, -0.01, -320], [0, 1, 0], [0.07, 0.17, 0.05]);
+  // Low side walls in front of the courtside crowd, tall back screens at each end (with ivy)
+  for (const sx of [-1, 1]) {
+    S.addBox(sx * 9.99, 0.37, NET, 0.05, 0.37, L / 2 + 6.6, wallG);
+    S.addBox(sx * 9.99, 0.76, NET, 0.07, 0.025, L / 2 + 6.6, wallTop);
+    S.addBox(sx * 9.95, 0.6, NET, 0.005, 0.03, L / 2 + 6.6, purple);
+  }
+  for (const [ez, dir] of [[-6.62, -1], [L + 6.62, 1]]) {
+    S.addBox(0, 1.1, ez + dir * 0.05, 10.05, 1.1, 0.05, wallG);
+    S.addBox(0, 2.22, ez + dir * 0.05, 10.1, 0.03, 0.08, wallTop);
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 5; j++) {
+      const k = i * 7 + j, cov = ihash(k, ez > 0 ? 3 : 4);
+      if (cov < 0.35) continue;
+      const sh = 0.6 + ihash(k, 8) * 0.6;
+      S.addBox(-9.75 + i * 0.5 + (ihash(k, 9) - 0.5) * 0.2, 0.25 + j * 0.42 + ihash(k, 10) * 0.15, ez - dir * 0.012, 0.28, 0.22, 0.012,
+        [0.05 * sh, 0.2 * sh, 0.06 * sh]);
+    }
+  }
+  // Lower side stands: the animated crowd's three rows (same seats as the pier) plus three more rows of static fans
+  const LZ0 = 1.3, LZ1 = 22.5, lowRows = 6;
+  let fan = 0;
+  for (const sx of [-1, 1]) {
+    for (let r = 0; r < lowRows; r++) {
+      const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
+      S.addBox(sx * x, (y - 0.04) / 2, (LZ0 + LZ1) / 2, 0.3, (y - 0.04) / 2, (LZ1 - LZ0) / 2, conc);
+      S.addBox(sx * x, y - 0.02, (LZ0 + LZ1) / 2, 0.22, 0.025, (LZ1 - LZ0) / 2, seatG);
+      for (const ez of [LZ0 - 0.05, LZ1 + 0.05]) S.addBox(sx * x, (y + 0.4) / 2, ez, 0.3, (y + 0.4) / 2, 0.05, wallG);
+      const step = r < 3 ? 0.66 : 0.62;
+      for (let z = LZ0 + 0.35; z < LZ1 - 0.3; z += step) {
+        if (r < 3) { const k = (z - 3.8) / 1.32; if (z > 3.4 && z < 18.7 && Math.abs(k - Math.round(k)) < 0.3) continue; } // animated fans sit here
+        if (ihash(fan, 31) < 0.8) addFan(S, sx * x, y, z, true, fan);
+        fan++;
+      }
+    }
+    S.addBox(sx * 13.82, 2.0, (LZ0 + LZ1) / 2, 0.08, 2.0, (LZ1 - LZ0) / 2 + 0.1, wallG);
+    // Upper tier, roof and floodlights
+    const UZ0 = -5.2, UZ1 = 29.0;
+    S.addBox(sx * 15.3, 2.1, (UZ0 + UZ1) / 2, 0.12, 2.1, (UZ1 - UZ0) / 2, wallG);
+    S.addBox(sx * 15.22, 4.05, (UZ0 + UZ1) / 2, 0.06, 0.06, (UZ1 - UZ0) / 2, trim);
+    for (let r = 0; r < 12; r++) {
+      const x = 15.6 + r * 0.72, y = 4.2 + r * 0.52;
+      S.addBox(sx * x, y / 2, (UZ0 + UZ1) / 2, 0.36, y / 2, (UZ1 - UZ0) / 2, r & 1 ? conc : [0.38, 0.4, 0.37]);
+      S.addBox(sx * (x - 0.05), y + 0.02, (UZ0 + UZ1) / 2, 0.24, 0.03, (UZ1 - UZ0) / 2, seatG);
+      for (let z = UZ0 + 0.4; z < UZ1 - 0.3; z += 0.62) { if (ihash(fan, 31) < 0.82) addFan(S, sx * x, y, z, true, fan); fan++; }
+    }
+    S.addBox(sx * 19.9, 11.75, (UZ0 + UZ1) / 2, 5.0, 0.16, (UZ1 - UZ0) / 2 + 1.2, wallG);
+    S.addBox(sx * 14.92, 11.55, (UZ0 + UZ1) / 2, 0.06, 0.32, (UZ1 - UZ0) / 2 + 1.2, trim);
+    for (let z = UZ0; z <= UZ1 + 0.1; z += (UZ1 - UZ0) / 5) S.addBox(sx * 15.25, 7.9, z, 0.08, 3.7, 0.08, trim);
+  }
+  // End stands (far end in view behind the rival, near end behind the camera)
+  for (const [z0, dir, rows] of [[L + 7.5, 1, 14], [-8.4, -1, 10]]) {
+    for (let r = 0; r < rows; r++) {
+      const z = z0 + dir * r * 0.75, y = 1.9 + r * (dir > 0 ? 0.5 : 0.42);
+      S.addBox(0, y / 2, z, 15.6, y / 2, 0.38, r & 1 ? conc : [0.38, 0.4, 0.37]);
+      S.addBox(0, y + 0.02, z - dir * 0.05, 15.4, 0.03, 0.24, seatG);
+      for (let x = -15.0; x <= 15.01; x += 0.62) { if (ihash(fan, 31) < 0.82) addFan(S, x, y, z, false, fan); fan++; }
+    }
+    const zb = z0 + dir * rows * 0.75, yt = 1.9 + rows * (dir > 0 ? 0.5 : 0.42);
+    S.addBox(0, (yt + 1.2) / 2, zb, 15.8, (yt + 1.2) / 2, 0.12, wallG);
+    for (const sx of [-1, 1]) S.addBox(sx * 15.75, (yt + 1.2) / 2, (z0 + zb) / 2, 0.12, (yt + 1.2) / 2, Math.abs(zb - z0) / 2, wallG);
+    if (dir > 0) { // scoreboard frame on top of the far stand
+      S.addBox(0, yt + 3.4, zb - 0.1, 5.4, 2.2, 0.18, dark);
+      for (const sx of [-4.2, 4.2]) S.addBox(sx, yt + 0.6, zb, 0.12, 1.2, 0.12, dark);
+    }
+  }
+  // Courtside: umpire's chair, player benches with purple towels, line judge chairs, flower boxes
+  addUmpireChair(P, -7.35, NET, [0.06, 0.2, 0.12], seatG, [0.06, 0.22, 0.12]);
+  for (const bz of [NET - 2.6, NET + 2.4]) {
+    addBench(P, 7.55, bz, seatG, dark);
+    P.addBox(7.55, 0.5, bz + 0.3, 0.2, 0.02, 0.18, purple); P.addBox(7.55, 0.5, bz - 0.4, 0.2, 0.02, 0.18, trim);
+    P.addCyl(7.3, 0, bz - 0.2, 0.18, 0.18, 0, 0.55, 12, [0.08, 0.28, 0.16]);
+  }
+  for (const [lx, lz] of [[-7.0, -4.2], [7.0, -4.2], [-7.0, L + 4.2], [7.0, L + 4.2]]) {
+    P.addBox(lx, 0.45, lz, 0.22, 0.03, 0.22, seatG); P.addBox(lx, 0.22, lz, 0.18, 0.22, 0.18, dark);
+    P.addBox(lx + Math.sign(lx) * 0.2, 0.75, lz, 0.03, 0.3, 0.22, seatG);
+  }
+  const flowers = [[0.62, 0.36, 0.78], [0.95, 0.95, 0.96], [0.78, 0.3, 0.6], [0.5, 0.5, 0.9]];
+  for (const [fx, fz] of [[-9.3, -6.15], [9.3, -6.15], [-9.3, L + 6.15], [9.3, L + 6.15], [-9.55, NET - 4], [9.55, NET + 4]]) {
+    P.addBox(fx, 0.25, fz, 0.42, 0.25, 0.3, wallG);
+    for (let k = 0; k < 9; k++) P.addSphere(fx + (ihash(k, fx * 7) - 0.5) * 0.7, 0.55 + ihash(k, 3) * 0.12, fz + (ihash(k, fz * 3) - 0.5) * 0.45,
+      0.12, 0.1, 0.12, 8, 6, flowers[Math.floor(ihash(k, fx + fz) * flowers.length)]);
+  }
+  // Trees beyond the stadium
+  const leaf = [[0.08, 0.2, 0.06], [0.1, 0.24, 0.07], [0.06, 0.16, 0.05]];
+  for (let i = 0; i < 46; i++) {
+    const a = (i / 46) * TAU + ihash(i, 1) * 0.1, r = 52 + ihash(i, 2) * 26;
+    addTree(S, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.0 + ihash(i, 3) * 0.9, i, leaf);
+  }
+  addMesh(S.build(), vcMat(0.86), grp, false, true);
+  addMesh(P.build(), vcMat(0.7), grp, true, true);
+  // Floodlight lamps under the roof edge (glow with the lighting preset)
+  for (const sx of [-1, 1]) for (let z = -3.5; z <= 27.5; z += 3.1) {
+    const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(sx * 14.98, 11.18, z); m.scale.set(0.12, 0.22, 0.75);
+  }
+  // Live scoreboard
+  scoreboard = mkScoreboardTex();
+  scoreboard.mat = new THREE.MeshStandardMaterial({ map: scoreboard.tex, emissiveMap: scoreboard.tex, emissive: 0xffffff, emissiveIntensity: 0.4, roughness: 0.85 });
+  const sb = addMesh(new THREE.PlaneGeometry(10.0, 3.6), scoreboard.mat, grp, false, false);
+  sb.position.set(0, 1.9 + 14 * 0.5 + 3.4, L + 7.5 + 14 * 0.75 - 0.32); sb.rotation.y = Math.PI;
+  drawScoreboard();
+  return grp;
+}
+
+// ---------- CITY COURTS: hard court, chain-link fence, practice wall, streets and skyline ----------
+const CITY = { x0: -12.6, x1: 12.6, z0: -12.0, z1: L + 8.0 };
+function mkCityCourtTex() {
+  return mkSurfaceTex({
+    ...CITY, SW: 1024, SH: 2048, normalK: 0.45, lineRough: 0.5, lineCol: [238, 238, 230],
+    surf(x, z, inPlay, px, py, out) {
+      const base = inPlay ? [40, 86, 150] : [44, 112, 84];
+      const fine = (ihash(px, py) - 0.5) * 9;
+      const mott = (vnoise2(x * 0.6, z * 0.6) - 0.5) * 14 + (vnoise2(x * 3, z * 3) - 0.5) * 6;
+      const fade = smoothstep(0.55, 0.9, vnoise2(x * 0.22 + 3, z * 0.22 + 9)) * 0.22;   // sun-bleached patches
+      out[0] = lerp(base[0] + fine + mott, 168, fade); out[1] = lerp(base[1] + fine + mott, 172, fade); out[2] = lerp(base[2] + fine + mott, 166, fade);
+      out[3] = 0.66 + fade * 0.2; out[4] = fine * 0.03 + (vnoise2(x * 22, z * 22) - 0.5) * 0.5;
+    },
+    lineWear(x, z) { return 0.8 + 0.2 * vnoise2(x * 3.1, z * 3.1); },
+    decorate(g, toPx, sx, sz) {
+      // Cracks and patched repairs
+      g.lineCap = "round";
+      for (let i = 0; i < 18; i++) {
+        let x = (ihash(i, 1) - 0.5) * 24, z = -11 + ihash(i, 2) * (L + 18), a = ihash(i, 3) * TAU;
+        g.strokeStyle = `rgba(16,22,26,${0.35 + ihash(i, 4) * 0.25})`; g.lineWidth = 1.2 + ihash(i, 5) * 1.2;
+        g.beginPath(); g.moveTo(...toPx(x, z));
+        for (let k = 0; k < 14; k++) { a += (ihash(i, k + 9) - 0.5) * 1.3; x += Math.cos(a) * 0.45; z += Math.sin(a) * 0.45; g.lineTo(...toPx(x, z)); }
+        g.stroke();
+      }
+      for (let i = 0; i < 6; i++) {
+        const [cx, cy] = toPx((ihash(i, 41) - 0.5) * 20, -10 + ihash(i, 42) * (L + 14));
+        g.fillStyle = `rgba(30,36,40,${0.12 + ihash(i, 43) * 0.1})`;
+        g.fillRect(cx, cy, (0.8 + ihash(i, 44) * 1.6) * sx, (0.6 + ihash(i, 45) * 1.2) * sz);
+      }
+      // Painted court name behind each baseline
+      g.font = `900 ${Math.round(0.95 * sz)}px 'Arial Black','Trebuchet MS',sans-serif`;
+      g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "rgba(240,240,232,0.55)";
+      const [nx, ny] = toPx(0, -3.0), [fx, fy] = toPx(0, L + 3.0);
+      g.save(); g.translate(nx, ny); g.scale(-1, 1); g.fillText("CITY COURTS", 0, 0); g.restore();
+      g.save(); g.translate(fx, fy); g.scale(-1, -1); g.fillText("CITY COURTS", 0, 0); g.restore();
+    }
+  });
+}
+function mkChainTex() {
+  const S = 64, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.strokeStyle = "rgba(255,255,255,1)"; g.lineWidth = 4;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(S, S); g.moveTo(S, 0); g.lineTo(0, S); g.stroke();
+  return canvasTex(c, THREE.RepeatWrapping, true);
+}
+function mkWindowTex() {
+  const S = 256, mk = () => { const c = document.createElement("canvas"); c.width = c.height = S; return c; };
+  const a = mk(), e = mk(), ga = a.getContext("2d"), ge = e.getContext("2d");
+  ga.fillStyle = "#c9c6bf"; ga.fillRect(0, 0, S, S);
+  ge.fillStyle = "#000"; ge.fillRect(0, 0, S, S);
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const x = i * 32 + 5, y = j * 32 + 6, k = ihash(i, j + 77);
+    ga.fillStyle = k < 0.5 ? "#2a3440" : "#34404c"; ga.fillRect(x, y, 22, 20);
+    ga.fillStyle = "rgba(255,255,255,0.08)"; ga.fillRect(x, y, 22, 6);
+    if (ihash(i, j + 91) < 0.38) { ge.fillStyle = ihash(i, j + 3) < 0.7 ? "#ffd59a" : "#cfe4ff"; ge.fillRect(x, y, 22, 20); }
+  }
+  return { map: canvasTex(a, THREE.RepeatWrapping, true), lit: canvasTex(e, THREE.RepeatWrapping, true) };
+}
+function mkGraffitiTex() {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 272;
+  const g = c.getContext("2d");
+  g.fillStyle = "#8d8b85"; g.fillRect(0, 0, 1024, 272);
+  for (let i = 0; i < 6000; i++) { const v = 110 + ihash(i, 1) * 50; g.fillStyle = `rgba(${v},${v},${v - 4},0.35)`; g.fillRect(ihash(i, 2) * 1024, ihash(i, 3) * 272, 2, 2); }
+  g.fillStyle = "rgba(40,40,40,0.25)"; for (let x = 128; x < 1024; x += 128) g.fillRect(x, 0, 3, 272);
+  const pal = ["#ff3d7f", "#ffb627", "#2ec4b6", "#7b5cff", "#38d66b", "#ff6b35", "#3a86ff"];
+  for (let i = 0; i < 26; i++) {
+    const x = ihash(i, 11) * 1024, y = 40 + ihash(i, 12) * 200, r = 40 + ihash(i, 13) * 90, col = pal[i % pal.length];
+    const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(0.6, col + "aa"); gr.addColorStop(1, col + "00");
+    g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  }
+  for (let i = 0; i < 40; i++) { g.fillStyle = pal[i % pal.length] + "cc"; g.fillRect(ihash(i, 21) * 1024, 150 + ihash(i, 22) * 60, 3, 20 + ihash(i, 23) * 60); }
+  g.font = "900 128px 'Arial Black','Impact',sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+  g.lineWidth = 26; g.strokeStyle = "#141414"; g.strokeText("CITY COURTS", 512, 104);
+  g.lineWidth = 11; g.strokeStyle = "#ffffff"; g.strokeText("CITY COURTS", 512, 104);
+  const tg = g.createLinearGradient(0, 50, 0, 160); tg.addColorStop(0, "#ffdd33"); tg.addColorStop(0.5, "#ff5a36"); tg.addColorStop(1, "#d6246e");
+  g.fillStyle = tg; g.fillText("CITY COURTS", 512, 104);
+  g.strokeStyle = "rgba(20,20,20,0.8)"; g.lineWidth = 3;
+  for (let i = 0; i < 9; i++) {
+    const x = ihash(i, 31) * 980 + 20, y = 200 + ihash(i, 32) * 50;
+    g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x + 20, y - 30, x + 40, y + 30, x + 70, y - 10); g.stroke();
+  }
+  g.fillStyle = "rgba(250,250,245,0.92)"; g.fillRect(0, 192, 1024, 6); // net-height practice line (0.91 m)
+  return canvasTex(c, THREE.ClampToEdgeWrapping, true);
+}
+// Box with window UVs on the walls (8 x 8 windows per texture tile, 3 m x 3.5 m each) and a plain roof
+function addBuilding(b, cx, cz, hw, hd, h, col, seed) {
+  const uo = Math.floor(ihash(seed, 1) * 8) / 8, vo = Math.floor(ihash(seed, 2) * 8) / 8;
+  const corners = [[cx - hw, cz - hd], [cx + hw, cz - hd], [cx + hw, cz + hd], [cx - hw, cz + hd]];
+  for (let k = 0; k < 4; k++) {
+    const [ax, az] = corners[k], [bx, bz] = corners[(k + 1) % 4];
+    const len = Math.hypot(bx - ax, bz - az), nx = (bz - az) / len, nz = -(bx - ax) / len;
+    const u1 = uo + len / 24, v1 = vo + h / 28;
+    addQuad(b, [bx, 0, bz], [ax, 0, az], [ax, h, az], [bx, h, bz], [nx, 0, nz], col, [[uo, vo], [u1, vo], [u1, v1], [uo, v1]]);
+  }
+  const rc = [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55], ru = [[0.002, 0.002], [0.002, 0.002], [0.002, 0.002], [0.002, 0.002]];
+  addQuad(b, [cx - hw, h, cz - hd], [cx - hw, h, cz + hd], [cx + hw, h, cz + hd], [cx + hw, h, cz - hd], [0, 1, 0], rc, ru);
+}
+let cityWinMat = null;
+function buildCityVenue() {
+  const grp = new THREE.Group(); tennisWorld.add(grp);
+  floorMesh(mkCityCourtTex(), buildFloorGeo(CITY.x0, CITY.x1, CITY.z0, CITY.z1), grp, 0.5);
+  const S = new MeshBuilder(), P = new MeshBuilder(), F = new MeshBuilder(), B = new MeshBuilder();
+  const metal = [0.55, 0.57, 0.6], darkMetal = [0.16, 0.18, 0.2], conc = [0.56, 0.55, 0.52], curb = [0.66, 0.65, 0.62];
+  const asphalt = [0.05, 0.055, 0.06], green = [0.12, 0.3, 0.2];
+  const { x0, x1, z0, z1 } = CITY, FH = 3.6, SWK = 4.5, ROAD = 10;
+  // Sidewalk around the fence, roads beyond, asphalt to the horizon
+  addQuad(S, [-330, -0.01, -330], [-330, -0.01, 330], [330, -0.01, 330], [330, -0.01, -330], [0, 1, 0], asphalt);
+  S.addBox(0, 0.05, z1 + SWK / 2, x1 + SWK, 0.05, SWK / 2, conc);
+  S.addBox(0, 0.05, z0 - SWK / 2, x1 + SWK, 0.05, SWK / 2, conc);
+  for (const sx of [-1, 1]) S.addBox(sx * (x1 + SWK / 2), 0.05, (z0 + z1) / 2, SWK / 2, 0.05, (z1 - z0) / 2, conc);
+  for (const [cz] of [[z1 + SWK], [z0 - SWK]]) S.addBox(0, 0.08, cz, x1 + SWK + 0.15, 0.08, 0.15, curb);
+  for (const sx of [-1, 1]) S.addBox(sx * (x1 + SWK), 0.08, (z0 + z1) / 2, 0.15, 0.08, (z1 - z0) / 2 + SWK, curb);
+  // Road markings: dashed yellow centre lines
+  const yel = [0.85, 0.66, 0.12];
+  for (let x = -150; x < 150; x += 6) { S.addBox(x, 0.0, z1 + SWK + ROAD / 2, 1.5, 0.006, 0.08, yel); S.addBox(x, 0.0, z0 - SWK - ROAD / 2, 1.5, 0.006, 0.08, yel); }
+  for (const sx of [-1, 1]) for (let z = -150; z < 170; z += 6) S.addBox(sx * (x1 + SWK + ROAD / 2), 0.0, z, 0.08, 0.006, 1.5, yel);
+  // Chain-link fence: posts, rails and an alpha-cut mesh
+  const fencePts = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  for (let k = 0; k < 4; k++) {
+    const [ax, az] = fencePts[k], [bx, bz] = fencePts[(k + 1) % 4], len = Math.hypot(bx - ax, bz - az), n = Math.ceil(len / 3);
+    for (let i = 0; i <= n; i++) S.addCyl(lerp(ax, bx, i / n), 0, lerp(az, bz, i / n), 0.05, 0.05, 0, FH + 0.05, 8, darkMetal);
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2, hx = Math.abs(bx - ax) / 2 + 0.03, hz = Math.abs(bz - az) / 2 + 0.03;
+    for (const y of [0.08, 1.8, FH]) S.addBox(mx, y, mz, Math.max(hx, 0.03), 0.03, Math.max(hz, 0.03), darkMetal);
+    const nx = (bz - az) / len, nz = -(bx - ax) / len;
+    addQuad(F, [ax, 0.02, az], [bx, 0.02, bz], [bx, FH, bz], [ax, FH, az], [nx, 0, nz], WHITE, [[0, 0], [len / 0.6, 0], [len / 0.6, FH / 0.6], [0, FH / 0.6]]);
+  }
+  // Aluminium bleachers under the animated crowd (same seat rows as the pier)
+  const BZ0 = 2.9, BZ1 = 19.2;
+  for (const sx of [-1, 1]) {
+    for (let r = 0; r < 3; r++) {
+      const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
+      P.addBox(sx * x, y - 0.02, (BZ0 + BZ1) / 2, 0.24, 0.025, (BZ1 - BZ0) / 2, metal);
+      P.addBox(sx * (x - 0.3), y - 0.36, (BZ0 + BZ1) / 2, 0.14, 0.018, (BZ1 - BZ0) / 2, metal);
+      for (let z = BZ0 + 0.2; z <= BZ1; z += 2.7) P.addBox(sx * x, (y - 0.04) / 2, z, 0.025, (y - 0.04) / 2, 0.025, darkMetal);
+    }
+    P.addBox(sx * 12.0, 1.9, (BZ0 + BZ1) / 2, 0.025, 0.025, (BZ1 - BZ0) / 2, metal);
+    for (let z = BZ0 + 0.2; z <= BZ1; z += 2.7) P.addBox(sx * 12.0, 0.95, z, 0.025, 0.95, 0.025, darkMetal);
+    // Benches, bins and a drinking fountain courtside
+  }
+  for (const bz of [NET - 2.6, NET + 2.4]) addBench(P, 7.55, bz, [0.1, 0.34, 0.24], darkMetal);
+  P.addCyl(7.6, 0, NET + 4.4, 0.28, 0.3, 0, 0.95, 14, [0.12, 0.32, 0.22]); P.addCyl(7.6, 0, NET + 4.4, 0.3, 0.3, 0.93, 0.98, 14, darkMetal);
+  P.addCyl(-8.6, 0, z1 - 1.0, 0.16, 0.2, 0, 0.9, 12, metal); P.addBox(-8.6, 0.95, z1 - 1.0, 0.24, 0.06, 0.2, metal);
+  P.addCyl(-7.2, 0, NET, 0.04, 0.04, 0, 1.25, 8, darkMetal); P.addBox(-7.2, 1.35, NET, 0.04, 0.3, 0.45, [0.1, 0.12, 0.14]); // flip scorecard stand
+  // Practice wall behind the far baseline
+  S.addBox(0, 1.6, L + 7.05, 6.1, 1.6, 0.15, [0.5, 0.49, 0.46]);
+  S.addBox(0, 3.24, L + 7.05, 6.2, 0.05, 0.2, [0.4, 0.4, 0.38]);
+  // Streetlights: the four that light the court lean over the fence, more along the sidewalks
+  const lampPos = [];
+  for (const sx of [-1, 1]) for (const lz of [-1.5, 25.2]) {
+    S.addCyl(sx * 13.5, 0, lz, 0.1, 0.08, 0, 6.6, 10, darkMetal);
+    S.addBox(sx * 12.8, 6.55, lz, 0.75, 0.05, 0.06, darkMetal);
+    S.addBox(sx * 12.05, 6.42, lz, 0.32, 0.09, 0.2, darkMetal);
+    lampPos.push([sx * 12.05, 6.3, lz, 0.28, 0.035, 0.16]);
+  }
+  for (const sx of [-1, 1]) for (let z = -40; z <= 70; z += 16) {
+    if (z > -14 && z < 34) continue;
+    S.addCyl(sx * (x1 + SWK - 0.6), 0, z, 0.09, 0.07, 0, 6.2, 8, darkMetal);
+    S.addBox(sx * (x1 + SWK - 1.2), 6.15, z, 0.6, 0.05, 0.06, darkMetal);
+    lampPos.push([sx * (x1 + SWK - 1.75), 6.05, z, 0.24, 0.035, 0.13]);
+  }
+  for (let x = -40; x <= 40; x += 16) lampPos.push([x, 6.05, z1 + SWK - 1.75, 0.13, 0.035, 0.24]), S.addCyl(x, 0, z1 + SWK - 0.6, 0.09, 0.07, 0, 6.2, 8, darkMetal), S.addBox(x, 6.15, z1 + SWK - 1.2, 0.06, 0.05, 0.6, darkMetal);
+  // Street trees
+  const leaf = [[0.14, 0.3, 0.1], [0.18, 0.36, 0.12], [0.12, 0.26, 0.09]];
+  let ti = 0;
+  for (const sx of [-1, 1]) for (let z = -9; z <= 30; z += 7.8) addTree(S, sx * (x1 + 2.6), z, 0.62, ti++, leaf);
+  for (let x = -10; x <= 10; x += 6.6) addTree(S, x, z1 + 2.5, 0.62, ti++, leaf);
+  // Parked cars along the far kerb and the side streets
+  const carCols = [[0.7, 0.1, 0.08], [0.9, 0.9, 0.88], [0.08, 0.1, 0.14], [0.2, 0.32, 0.56], [0.6, 0.62, 0.64], [0.92, 0.72, 0.12], [0.18, 0.4, 0.3]];
+  const car = (cx, cz, alongX, i) => {
+    const c = carCols[Math.floor(ihash(i, 7) * carCols.length)], glass = [0.08, 0.1, 0.13];
+    const [hx, hz] = alongX ? [2.1, 0.88] : [0.88, 2.1], [cx2, cz2] = alongX ? [1.15, 0.8] : [0.8, 1.15];
+    P.addBox(cx, 0.6, cz, hx, 0.32, hz, c);
+    P.addBox(cx, 1.12, cz, cx2, 0.24, cz2, glass);
+    P.addBox(cx, 1.38, cz, cx2 * 0.96, 0.03, cz2 * 0.96, c);
+    for (const a of [-1, 1]) for (const bq of [-1, 1]) {
+      const wx = alongX ? cx + a * 1.35 : cx + bq * 0.82, wz = alongX ? cz + bq * 0.82 : cz + a * 1.35;
+      P.addBox(wx, 0.32, wz, alongX ? 0.32 : 0.1, 0.32, alongX ? 0.1 : 0.32, [0.04, 0.04, 0.05]);
+    }
+  };
+  let ci = 0;
+  for (let x = -34; x <= 34; x += 5.6) if (ihash(ci++, 19) < 0.7) car(x, z1 + SWK + 1.25, true, ci);
+  for (const sx of [-1, 1]) for (let z = -6; z <= 34; z += 5.6) if (ihash(ci++, 19) < 0.55) car(sx * (x1 + SWK + 1.25), z, false, ci);
+  // Skyline: blocks of buildings beyond the streets
+  const bCols = [[0.78, 0.74, 0.68], [0.62, 0.6, 0.58], [0.72, 0.56, 0.46], [0.5, 0.56, 0.62], [0.86, 0.84, 0.8], [0.56, 0.42, 0.36]];
+  let bi = 0;
+  const blockRow = (alongX, fixedFrom, dir, from, to) => {
+    for (let layer = 0; layer < 3; layer++) {
+      let p = from + ihash(layer, dir + 5) * 4;
+      while (p < to) {
+        const w = 7 + ihash(bi, 3) * 12, dpt = 9 + ihash(bi, 4) * 10, h = 9 + ihash(bi, 5) * (16 + layer * 22) + layer * 10;
+        const off = fixedFrom + dir * (layer * 22 + dpt / 2 + ihash(bi, 6) * 3);
+        const col = bCols[Math.floor(ihash(bi, 8) * bCols.length)];
+        if (alongX) addBuilding(B, p + w / 2, off, w / 2, dpt / 2, h, col, bi); else addBuilding(B, off, p + w / 2, dpt / 2, w / 2, h, col, bi);
+        if (ihash(bi, 9) < 0.18 && h < 40) { // rooftop water tower
+          const [tx, tz] = alongX ? [p + w / 2, off] : [off, p + w / 2];
+          S.addCyl(tx, h, tz, 1.1, 1.1, 1.4, 3.6, 10, [0.42, 0.3, 0.22]); S.addCyl(tx, h, tz, 1.15, 0.05, 3.6, 4.6, 10, [0.3, 0.22, 0.16]);
+          for (const [lx, lz] of [[-0.8, -0.8], [0.8, -0.8], [0.8, 0.8], [-0.8, 0.8]]) S.addBox(tx + lx, h + 0.7, tz + lz, 0.06, 0.7, 0.06, darkMetal);
+        }
+        p += w + 1.5 + ihash(bi, 10) * 3; bi++;
+      }
+    }
+  };
+  const edge = SWK + ROAD + 3;
+  blockRow(true, z1 + edge, 1, -110, 110);
+  blockRow(true, z0 - edge, -1, -110, 110);
+  blockRow(false, x1 + edge, 1, z0 - edge + 2, z1 + edge - 20);
+  blockRow(false, x0 - edge, -1, z0 - edge + 2, z1 + edge - 20);
+  const winTex = mkWindowTex();
+  cityWinMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: winTex.map, emissiveMap: winTex.lit, emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.72, metalness: 0.08 });
+  addMesh(B.build(), cityWinMat, grp, false, true);
+  addMesh(S.build(), vcMat(0.8), grp, false, true);
+  addMesh(P.build(), vcMat(0.55, { metalness: 0.25 }), grp, true, true);
+  const fenceMat = new THREE.MeshStandardMaterial({ map: mkChainTex(), color: 0x9aa0a6, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.45, metalness: 0.65 });
+  addMesh(F.build(), fenceMat, grp, false, false);
+  const gw = addMesh(new THREE.PlaneGeometry(12.0, 3.2), new THREE.MeshStandardMaterial({ map: mkGraffitiTex(), roughness: 0.9 }), grp, false, true);
+  gw.position.set(0, 1.6, L + 7.05 - 0.152); gw.rotation.y = Math.PI;
+  for (const [x, y, z, hx, hy, hz] of lampPos) { const m = addMesh(GEO.roundBox, lanternMat, grp, false, false); m.position.set(x, y, z); m.scale.set(hx * 2, hy * 2, hz * 2); }
+  return grp;
+}
+
+// ---------- Venue registry, selection & switching ----------
+const VENUES = {
+  lagoon: {
+    label: "Lagoon Pier", short: "Lagoon", desc: "Floating pier, palms, sailboats and the lighthouse.",
+    lights: LANTERN_XZ.map(([lx, lz]) => [lx - Math.sign(lx) * 0.42, 2.95, lz]), lightDist: 1, lightK: 1, water: true, group: lagoonWorld
+  },
+  classic: {
+    label: "Classic Lawn", short: "Classic", desc: "Grass court, ivy walls and a packed stadium.",
+    lights: [[-15.0, 11.0, -1.5], [15.0, 11.0, -1.5], [-15.0, 11.0, 25.2], [15.0, 11.0, 25.2]], lightDist: 2.7, lightK: 0.75, water: false,
+    build: buildClassicVenue,
+    onPreset(pr) { if (scoreboard) scoreboard.mat.emissiveIntensity = 0.3 + pr.lanternGlow * 0.18; }
+  },
+  city: {
+    label: "City Courts", short: "City", desc: "Hard court, chain-link fence and a downtown skyline.",
+    lights: [[-12.05, 6.1, -1.5], [12.05, 6.1, -1.5], [-12.05, 6.1, 25.2], [12.05, 6.1, 25.2]], lightDist: 1.8, lightK: 0.7, water: false,
+    build: buildCityVenue,
+    onPreset(pr) { if (cityWinMat) cityWinMat.emissiveIntensity = 0.12 + pr.lanternGlow * 0.42; }
+  }
+};
+const VENUE_ORDER = Object.keys(VENUES);
+const VENUE_KEY = "lagoon-open-venue";
+let venueSel = (() => { try { const v = localStorage.getItem(VENUE_KEY); return VENUES[v] ? v : "lagoon"; } catch { return "lagoon"; } })();
+let appliedVenue = null;
+// A LAN guest plays on the host's court; everyone else on their own pick
+function curVenueKey() { return (game.mode === "net" && net.role === "guest") ? (VENUES[net.venue] ? net.venue : "lagoon") : venueSel; }
+function setVenue(k) {
+  if (!VENUES[k]) return;
+  venueSel = k;
+  try { localStorage.setItem(VENUE_KEY, k); } catch {}
+  updateVenueLabel();
+}
+function updateVenueLabel() { const el = $("venueLbl"); if (el) el.textContent = "Court: " + VENUES[curVenueKey()].short; }
+function applyVenue(k) {
+  const v = VENUES[k];
+  if (!v.group) v.group = v.build();
+  for (const key of VENUE_ORDER) if (VENUES[key].group) VENUES[key].group.visible = key === k;
+  if (water) water.visible = v.water;
+  lanternLights.forEach((pl, i) => pl.position.set(v.lights[i][0], v.lights[i][1], v.lights[i][2]));
+  appliedVenue = k;
+  appliedPreset = null; // re-apply lighting so lamp strength / range match the new fixtures
+  updateVenueLabel();
+  drawScoreboard();
+}
+const curVenue = () => VENUES[appliedVenue || "lagoon"];
 
 // =========================================================================
 // 6. REFLECTIVE LAGOON WATER (planar mirror + procedural normals + shore foam)
@@ -2673,6 +3238,7 @@ function buildWater(res) {
   water.rotation.x = -Math.PI / 2;
   water.position.y = -1.5;
   water.receiveShadow = true;
+  water.visible = curVenue().water;
   scene.add(water);
   if (appliedPreset) applyWaterPreset(appliedPreset);
 }
@@ -3337,9 +3903,10 @@ function applyPreset(pr) {
   lanternLights.forEach((pl, i) => {
     const c = pr.pointCol[i], mx = Math.max(c[0], c[1], c[2], 1e-4);
     pl.color.setRGB(c[0] / mx, c[1] / mx, c[2] / mx);
-    pl.intensity = i < pr.pointCount ? mx * TUNE.lantern : 0;
-    pl.distance = pr.points[i][3];
+    pl.intensity = i < pr.pointCount ? mx * TUNE.lantern * curVenue().lightK : 0;
+    pl.distance = pr.points[i][3] * curVenue().lightDist;
   });
+  if (curVenue().onPreset) curVenue().onPreset(pr);
   lanternMat.emissiveIntensity = 1 + pr.lanternGlow;
   lighthouse.userData.lamp.material.emissiveIntensity = 0.4 + pr.lanternGlow * 1.4;
   const presetKey = Object.keys(PRESETS).find(k => PRESETS[k] === pr);
@@ -3398,6 +3965,8 @@ function updateLensFlare(aspect, t) {
   gu.uTime.value = t;
 }
 function renderFrame() {
+  const vk = curVenueKey();
+  if (appliedVenue !== vk) applyVenue(vk);
   if (appliedPreset !== curPreset) applyPreset(curPreset);
   const pr = curPreset, t = game.now;
   getChar(0); getChar(1); // rebuild outfits if the rival / LAN role changed
@@ -3427,6 +3996,7 @@ function renderFrame() {
 
   // Animated props
   deformNet(t);
+  if (lagoonWorld.visible) {
   palms.forEach((m, i) => { const sw = Math.sin(t * 1.15 + i * 1.7) * 0.045; m.rotation.set(sw, palmPos[i][2], sw * 0.7); });
   boats.forEach(bt => {
     const bx = bt.x + Math.sin(t * 0.08 * bt.sp + bt.z) * 14 * bt.dir;
@@ -3441,6 +4011,7 @@ function renderFrame() {
     g.w1.rotation.set(0, 0, flap); g.w2.rotation.set(0, Math.PI, flap);
   });
   lighthouse.userData.lamp.rotation.y = t * 1.5;
+  }
   updateCrowd(t);
 
   // Training rings
@@ -4446,7 +5017,7 @@ function update(rawDt) {
 
   // Ambient seagull cry timer
   sfxNodes.gullT -= dt;
-  if (sfxNodes.gullT <= 0) { sfx.gull(); sfxNodes.gullT = rand(9, 17); }
+  if (sfxNodes.gullT <= 0) { if (appliedVenue === "lagoon") sfx.gull(); sfxNodes.gullT = rand(9, 17); }
 
   // Net hit ripple decay
   if (netHit[2] > 0.001) { netHit[3] += dt; netHit[2] *= Math.exp(-dt * 4.2); }
@@ -4614,6 +5185,7 @@ function updateHUD() {
   else if (b >= 3 && b > a) txt = gb === 2 ? "MATCH POINT" : game.server === 0 ? "BREAK POINT" : "";
   else if (a >= 3 && a === b) txt = "DEUCE";
   badge.textContent = txt; badge.hidden = !txt;
+  if (appliedVenue === "classic") drawScoreboard();
 }
 function updateTrainHUD() {
   const mul = Math.min(5, 1 + 0.25 * Math.max(0, training.combo - 1));
@@ -4654,10 +5226,26 @@ function oppCardsHTML() {
     </button>`).join("")}</div>`;
 }
 function bindOppCards() {
-  document.querySelectorAll(".opp-card").forEach(btn => {
+  document.querySelectorAll(".opp-card[data-opp]").forEach(btn => {
     btn.onclick = () => {
       sfx.ui(); game.opp = btn.dataset.opp; updateActivePreset();
-      document.querySelectorAll(".opp-card").forEach(b => b.setAttribute("aria-pressed", b.dataset.opp === game.opp));
+      document.querySelectorAll(".opp-card[data-opp]").forEach(b => b.setAttribute("aria-pressed", b.dataset.opp === game.opp));
+    };
+  });
+}
+
+function venueCardsHTML() {
+  return `<div class="opps">${VENUE_ORDER.map(k => `
+    <button type="button" class="opp-card venue-card" data-venue="${k}" aria-pressed="${venueSel === k}">
+      <div class="opp-top"><span class="opp-nm">${VENUES[k].label}</span></div>
+      <div class="opp-desc">${VENUES[k].desc}</div>
+    </button>`).join("")}</div>`;
+}
+function bindVenueCards() {
+  document.querySelectorAll(".venue-card").forEach(btn => {
+    btn.onclick = () => {
+      sfx.ui(); setVenue(btn.dataset.venue);
+      document.querySelectorAll(".venue-card").forEach(b => b.setAttribute("aria-pressed", b.dataset.venue === venueSel));
     };
   });
 }
@@ -4675,8 +5263,10 @@ function showTitle() {
       <div class="skill-pill"><span>Skill ${career.skill}</span>${proBadge}</div>
     </div>
     <h1>Lagoon Open</h1>
-    <p class="lede">Wii-style motion tennis on a floating lagoon pier. Auto-run chases the ball while your swing timing paints the lines — strike the toss peak for a 130 MPH Rocket Serve.</p>
+    <p class="lede">Wii-style motion tennis on a floating lagoon pier, a classic grass lawn or a downtown city court. Auto-run chases the ball while your swing timing paints the lines — strike the toss peak for a 130 MPH Rocket Serve.</p>
     ${oppCardsHTML()}
+    <div class="sec-lbl">Court</div>
+    ${venueCardsHTML()}
     <div class="row">
       <button class="play" id="playBtn" type="button">Play Match</button>
       <button class="play alt" id="trainBtn" type="button">Target Rings (60s)</button>
@@ -4690,7 +5280,7 @@ function showTitle() {
       <dt>Split Screen</dt><dd><b>P1</b> (left): Space · X · C · WASD, Wii Remote, mouse/touch on the left half. <b>P2</b> (right): Enter · <b>/</b> slice · <b>.</b> lob · Arrows, mouse/touch on the right half. Gamepads: A drive · B slice · X/Y lob · stick nudge.</dd>
     </dl>
     <p class="note">Best Serve: <b>${career.fastestServe || "—"} MPH</b> · Longest Rally: <b>${career.longestRally || "—"}</b> · Rings Best: <b>${career.trainingBest || "—"}</b></p>`;
-  bindOppCards();
+  bindOppCards(); bindVenueCards();
   $("playBtn").onclick = startMatch;
   $("trainBtn").onclick = startTraining;
   $("lanBtn").onclick = () => { sfx.ui(); showLan(); };
@@ -5096,6 +5686,10 @@ $("sndBtn").onclick = () => {
   if (AC && sfxNodes.master) sfxNodes.master.gain.setTargetAtTime(muted ? 0 : 0.85, AC.currentTime, 0.05);
   if (AC && sfxNodes.ambGain) sfxNodes.ambGain.gain.setTargetAtTime(muted ? 0.0001 : 0.75, AC.currentTime, 0.15);
 };
+$("venueBtn").onclick = () => {
+  sfx.ui(); setVenue(VENUE_ORDER[(VENUE_ORDER.indexOf(venueSel) + 1) % VENUE_ORDER.length]);
+  document.querySelectorAll(".venue-card").forEach(b => b.setAttribute("aria-pressed", b.dataset.venue === venueSel));
+};
 const SKY_CYCLE = ["auto", "golden", "noon", "twilight"];
 $("skyBtn").onclick = () => {
   sfx.ui(); skyOverride = SKY_CYCLE[(SKY_CYCLE.indexOf(skyOverride) + 1) % SKY_CYCLE.length];
@@ -5206,7 +5800,7 @@ function netHostSend() {
     b: [r3(b.x), r3(b.y), r3(b.z), r3(b.vx), r3(b.vy), r3(b.vz), r3(b.w.x), r3(b.w.y), r3(b.w.z), b.visible ? 1 : 0, b.live ? 1 : 0,
       b.rocket ? 1 : 0, b.crit ? 1 : 0, b.shotTag, b.lastHitter, b.bounceCount, b.serve ? 1 : 0],
     p0: netPack(you), p1: netPack(cpu), cr: r3(crowd.cheer), nh: [r3(netHit[0]), r3(netHit[1]), r3(netHit[2]), r3(netHit[3])],
-    mk: marks.map(m => [r3(m.x), r3(m.z), m.out ? 1 : 0, r3(m.age)]), pk: presetKeyOf(curPreset), ev: net.evq.splice(0)
+    mk: marks.map(m => [r3(m.x), r3(m.z), m.out ? 1 : 0, r3(m.age)]), pk: presetKeyOf(curPreset), vn: curVenueKey(), ev: net.evq.splice(0)
   });
 }
 function startNetMatch() {
@@ -5220,7 +5814,7 @@ function startNetMatch() {
   $("overlay").hidden = true; $("score").hidden = false; $("trainHud").hidden = true;
   setupPoint(); snapGameplayCam();
   showMsg(`vs ${net.peerName}`, "First to 3 games · You serve first", 1600);
-  netSend({ t: "start", name: net.myName || "Host", pk: presetKeyOf(curPreset) });
+  netSend({ t: "start", name: net.myName || "Host", pk: presetKeyOf(curPreset), vn: curVenueKey() });
 }
 
 // ---------- GUEST ----------
@@ -5237,6 +5831,7 @@ function netGuestStart(m) {
   game.mode = "net"; game.paused = false;
   net.peerName = String(m.name || net.peerName || "Host").slice(0, 14);
   net.presetKey = PRESETS[m.pk] ? m.pk : "golden";
+  net.venue = VENUES[m.vn] ? m.vn : "lagoon";
   Object.assign(game, { pts: [0, 0], games: [0, 0], server: 1, faults: 0, winner: -1, hitstop: 0, slowMo: 0, phase: "serveReady" });
   net.prevPhase = null; net.hudKey = ""; marks.length = 0; trail.length = 0;
   for (const p of [you, cpu]) { p.netX = undefined; p.swingTrail.length = 0; }
@@ -5269,6 +5864,7 @@ function netApplySnapshot(s) {
   marks.length = 0;
   for (const m of s.mk) marks.push({ x: -m[0], z: L - m[1], out: !!m[2], age: m[3] });
   if (s.pk !== net.presetKey && PRESETS[s.pk]) { net.presetKey = s.pk; updateActivePreset(); }
+  if (s.vn && VENUES[s.vn]) net.venue = s.vn;
   for (const e of s.ev || []) netApplyEvent(e);
   const hk = game.pts.join() + "|" + game.games.join() + "|" + game.server;
   if (hk !== net.hudKey) { net.hudKey = hk; updateHUD(); }
@@ -5326,7 +5922,7 @@ function netGuestTick(dt) {
   if (netHit[2] > 0.001) { netHit[3] += dt; netHit[2] *= Math.exp(-dt * 4.2); }
   crowd.hop += dt * 11;
   sfxNodes.gullT -= dt;
-  if (sfxNodes.gullT <= 0) { sfx.gull(); sfxNodes.gullT = rand(9, 17); }
+  if (sfxNodes.gullT <= 0) { if (appliedVenue === "lagoon") sfx.gull(); sfxNodes.gullT = rand(9, 17); }
   const meter = $("serveMeter");
   if (game.phase === "toss" && game.server === 0 && ball.visible) {
     meter.hidden = false;
