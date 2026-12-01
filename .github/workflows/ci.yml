@@ -1,0 +1,62 @@
+name: CI
+
+# Runs on every push to main and dev. The Lagoon container on elitedesk only
+# deploys a commit after this workflow has passed for it.
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Compile server
+        run: python -m py_compile lagoon-server.py
+
+      - name: Start server
+        run: |
+          python lagoon-server.py 8765 > server.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fs -o /dev/null http://127.0.0.1:8765/ && exit 0
+            sleep 0.5
+          done
+          cat server.log; exit 1
+
+      - name: Pages are served
+        run: |
+          for path in / /models; do
+            code=$(curl -s -o page.html -w '%{http_code}' "http://127.0.0.1:8765$path")
+            echo "$path -> $code ($(wc -c < page.html) bytes)"
+            [ "$code" = 200 ] && grep -qi '<html' page.html
+          done
+
+      - name: WebSocket relay accepts a connection
+        run: |
+          python - <<'PY'
+          import base64, os, socket
+          key = base64.b64encode(os.urandom(16)).decode()
+          s = socket.create_connection(("127.0.0.1", 8765), timeout=5)
+          s.sendall((
+              "GET / HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nUpgrade: websocket\r\n"
+              "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % key
+          ).encode())
+          reply = s.recv(4096).decode(errors="replace")
+          print(reply.splitlines()[0])
+          assert reply.startswith("HTTP/1.1 101"), reply
+          PY
+
+      - name: Server log
+        if: always()
+        run: cat server.log || true
