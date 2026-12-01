@@ -912,40 +912,9 @@ export class MultiplayerController {
     }
   }
 
-  // ---------- 180° WORLD MIRROR (ONLY FOR TEAM 1 SLOTS 1 & 3) ----------
-  private mirrorPlayer(p: PlayerState): void {
-    p.x = -p.x; p.tx = -p.tx; p.homeX = -p.homeX;
-    p.z = L - p.z; p.tz = L - p.tz; p.homeZ = L - p.homeZ;
-    p.vx = -p.vx; p.vz = -p.vz; p.prevVx = -p.prevVx; p.prevVz = -p.prevVz;
-    if (p.aimTarget) p.aimTarget = { x: -p.aimTarget.x, z: L - p.aimTarget.z };
-  }
-
+  // ---------- 180° WORLD MIRROR (DELEGATED TO SHARED ENGINE MIRROR) ----------
   private mirrorWorld(): void {
-    const ps = this.engine.players;
-    [ps[0], ps[1]] = [ps[1], ps[0]];
-    [ps[2], ps[3]] = [ps[3], ps[2]];
-    ps[0].slot = 0; ps[0].team = 0;
-    ps[1].slot = 1; ps[1].team = 1;
-    ps[2].slot = 2; ps[2].team = 0;
-    ps[3].slot = 3; ps[3].team = 1;
-    for (const p of ps) this.mirrorPlayer(p);
-
-    const b = this.engine.ball;
-    b.x = -b.x; b.z = L - b.z; b.vx = -b.vx; b.vz = -b.vz;
-    b.w = { x: -b.w.x, y: b.w.y, z: -b.w.z };
-    if (b.lastHitter >= 0) b.lastHitter = 1 - b.lastHitter;
-    if (b.lastSlot >= 0) b.lastSlot = b.lastSlot ^ 1;
-
-    const g = this.engine.game;
-    g.server = (1 - g.server) as 0 | 1;
-    g.serverSlot = g.serverSlot ^ 1;
-    g.pts = [g.pts[1], g.pts[0]];
-    g.tbPts = [g.tbPts[1], g.tbPts[0]];
-    g.games = [g.games[1], g.games[0]];
-    if (g.winner >= 0) g.winner = (1 - g.winner) as 0 | 1;
-
-    for (const q of this.engine.trail) { q.x = -q.x; q.z = L - q.z; }
-    for (const m of this.engine.marks) { m.x = -m.x; m.z = L - m.z; }
+    this.engine.mirrorWorld();
   }
 
   // ---------- HOST MATCH EXECUTION ----------

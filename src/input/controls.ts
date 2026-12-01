@@ -20,6 +20,8 @@ interface InputCallbacks {
   onQuickChat?: (slot: number) => void;
   isSpectator?: () => boolean;
   onSpectatorCycleCam?: () => void;
+  isDuo?: () => boolean;
+  onP2Swing?: (power: number, intent: ShotIntent) => void;
   getViewportSize: () => [number, number];
   getHandedness: () => "right" | "left";
 }
@@ -80,26 +82,30 @@ export class InputController {
     gyroRoll: 0,
   };
 
-  // Gamepad state
+  // Gamepad state (supports up to 2 gamepads for Split-Screen 2P!)
   public gamepad = {
     connected: false,
     name: "",
     nx: 0,
     nz: 0,
-    prevBtns: new Array<boolean>(16).fill(false),
+    nx2: 0,
+    nz2: 0,
+    prevBtnsMap: new Map<number, boolean[]>(),
     chargeStart: 0,
     chargeIntent: "drive" as ShotIntent,
   };
 
-  // Pointer / Keyboard Charge tracking
-  private samples: Array<{ x: number; y: number; t: number }> = [];
+  // Pointer / Keyboard Charge tracking (per-pointer map supports simultaneous 2-finger split-screen swipes)
+  private ptrSamples = new Map<number, Array<{ x: number; y: number; t: number }>>();
   private pointerDownT = 0;
   private pointerBtn = 0;
   private pointerStartY = 0;
+  private pointerPlayer: 1 | 2 = 1;
   private pointerIntent: ShotIntent = "drive";
   private keyChargeStart = 0;
   private keyChargeIntent: ShotIntent = "drive";
   private lastSwingMs = -9000;
+  private lastSwingMsP2 = -9000;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -122,19 +128,38 @@ export class InputController {
   }
 
   public isBackHeld(): boolean {
-    return this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.wii.dpD || this.gamepad.nz < -0.45;
+    const duo = !!this.cb.isDuo?.();
+    return this.keys.has("KeyS") || (!duo && this.keys.has("ArrowDown")) || this.wii.dpD || this.gamepad.nz < -0.45;
+  }
+
+  public isBackHeldP2(): boolean {
+    return this.keys.has("ArrowDown") || this.gamepad.nz2 < -0.45;
   }
 
   public readNudge(): [number, number] {
+    const duo = !!this.cb.isDuo?.();
     let nx = 0;
     let nz = 0;
     // Looking from -Z toward +Z: screen-left is +X, screen-right is -X
-    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft") || this.wii.dpL) nx += 1;
-    if (this.keys.has("KeyD") || this.keys.has("ArrowRight") || this.wii.dpR) nx -= 1;
-    if (this.keys.has("KeyW") || this.keys.has("ArrowUp") || this.wii.dpU) nz += 1;
-    if (this.keys.has("KeyS") || this.keys.has("ArrowDown") || this.wii.dpD) nz -= 1;
+    if (this.keys.has("KeyA") || (!duo && this.keys.has("ArrowLeft")) || this.wii.dpL) nx += 1;
+    if (this.keys.has("KeyD") || (!duo && this.keys.has("ArrowRight")) || this.wii.dpR) nx -= 1;
+    if (this.keys.has("KeyW") || (!duo && this.keys.has("ArrowUp")) || this.wii.dpU) nz += 1;
+    if (this.keys.has("KeyS") || (!duo && this.keys.has("ArrowDown")) || this.wii.dpD) nz -= 1;
     if (Math.abs(this.gamepad.nx) > 0.15) nx = clamp(nx + this.gamepad.nx, -1, 1);
     if (Math.abs(this.gamepad.nz) > 0.15) nz = clamp(nz + this.gamepad.nz, -1, 1);
+    return [nx, nz];
+  }
+
+  /** Split-Screen P2 court shading & net-rush (Arrow keys + P2 Gamepad, in P2's mirrored frame). */
+  public readNudgeP2(): [number, number] {
+    let nx = 0;
+    let nz = 0;
+    if (this.keys.has("ArrowLeft")) nx += 1;
+    if (this.keys.has("ArrowRight")) nx -= 1;
+    if (this.keys.has("ArrowUp")) nz += 1;
+    if (this.keys.has("ArrowDown")) nz -= 1;
+    if (Math.abs(this.gamepad.nx2) > 0.15) nx = clamp(nx + this.gamepad.nx2, -1, 1);
+    if (Math.abs(this.gamepad.nz2) > 0.15) nz = clamp(nz + this.gamepad.nz2, -1, 1);
     return [nx, nz];
   }
 
@@ -174,10 +199,25 @@ export class InputController {
     this.pollGamepad(nowMs);
   }
 
-  private fireSwing(power: number, intent: ShotIntent): void {
+  private playerAt(clientX: number): 1 | 2 {
+    if (!this.cb.isDuo?.()) return 1;
+    const r = this.canvas.getBoundingClientRect();
+    return clientX - r.left >= r.width * 0.5 ? 2 : 1;
+  }
+
+  private fireSwingFor(player: 1 | 2, power: number, intent: ShotIntent): void {
+    if (player === 2 && this.cb.isDuo?.()) {
+      this.lastSwingMsP2 = performance.now();
+      this.cb.onP2Swing?.(power, intent);
+      return;
+    }
     this.lastSwingMs = performance.now();
     this.cb.onChargeUpdate(false, 0, "drive");
     this.cb.onSwing(power, intent);
+  }
+
+  private fireSwing(power: number, intent: ShotIntent): void {
+    this.fireSwingFor(1, power, intent);
   }
 
   private bindPointer(): void {
@@ -185,7 +225,7 @@ export class InputController {
 
     this.canvas.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "touch") this.touchy = true;
-      this.samples.length = 0;
+      this.ptrSamples.set(e.pointerId, []);
       this.cb.onAudioUnlock();
       if (this.cb.isChatOpen?.()) {
         this.cb.onChatClose?.();
@@ -198,7 +238,8 @@ export class InputController {
         this.pointerDownT = performance.now();
         this.pointerBtn = e.button;
         this.pointerStartY = e.clientY;
-        const back = this.isBackHeld();
+        this.pointerPlayer = this.playerAt(e.clientX);
+        const back = this.pointerPlayer === 2 ? this.isBackHeldP2() : this.isBackHeld();
         if (e.button === 1) this.pointerIntent = "lob";
         else if (e.button === 2 || e.shiftKey) this.pointerIntent = back ? "drop" : "slice";
         else if (e.altKey) this.pointerIntent = "lob";
@@ -211,16 +252,21 @@ export class InputController {
       if (this.cb.isOverlayOpen() || this.cb.isSpectator?.()) return;
 
       // For mouse: ONLY allow no-button hover-flick if the user opted in via Settings!
-      // For touch: always track swipe gestures!
+      // For touch: always track swipe gestures (per pointerId so 2P touch split-screen works simultaneously!)
       const allowSwipe = e.pointerType === "touch" || this.settings.hoverFlick;
       if (!allowSwipe) return;
 
       const t = performance.now();
-      this.samples.push({ x: e.clientX, y: e.clientY, t });
-      while (this.samples.length && t - this.samples[0].t > 85) this.samples.shift();
-      if (this.samples.length < 3) return;
-      const a = this.samples[0];
-      const b = this.samples[this.samples.length - 1];
+      let samples = this.ptrSamples.get(e.pointerId);
+      if (!samples) {
+        samples = [];
+        this.ptrSamples.set(e.pointerId, samples);
+      }
+      samples.push({ x: e.clientX, y: e.clientY, t });
+      while (samples.length && t - samples[0].t > 85) samples.shift();
+      if (samples.length < 3) return;
+      const a = samples[0];
+      const b = samples[samples.length - 1];
       const dtm = b.t - a.t;
       if (dtm < 12) return;
       const dx = b.x - a.x;
@@ -229,7 +275,9 @@ export class InputController {
       const [W, H] = this.cb.getViewportSize();
       const v = (d / dtm) / Math.min(W, H) * 1000;
       const thr = this.touchy ? 2.0 : 2.75;
-      if (v > thr && t - this.lastSwingMs > 280) {
+      const player = this.playerAt(a.x);
+      const lastMs = player === 2 ? this.lastSwingMsP2 : this.lastSwingMs;
+      if (v > thr && t - lastMs > 280) {
         const up = -dy / (d || 1);
         const intent: ShotIntent =
           up > 0.84 && v < thr + 1.6
@@ -240,12 +288,18 @@ export class InputController {
             ? "slice"
             : "drive";
         this.pointerDownT = 0;
-        this.fireSwing(clamp((v - thr) / 4.8, 0.22, 1), intent);
-        this.samples.length = 0;
+        this.fireSwingFor(player, clamp((v - thr) / 4.8, 0.22, 1), intent);
+        samples.length = 0;
       }
     });
 
+    const clearPtr = (e: PointerEvent) => {
+      this.ptrSamples.delete(e.pointerId);
+    };
+    this.canvas.addEventListener("pointercancel", clearPtr);
+
     this.canvas.addEventListener("pointerup", (e) => {
+      this.ptrSamples.delete(e.pointerId);
       if (e.pointerType !== "mouse" || !this.pointerDownT) return;
       const held = performance.now() - this.pointerDownT;
       this.pointerDownT = 0;
@@ -253,10 +307,11 @@ export class InputController {
       const pwr = held < 130 ? 0.68 : clamp((held - 70) / 310, 0.50, 1.0);
       const dragUp = this.pointerStartY - e.clientY > 34;
       const dragDown = e.clientY - this.pointerStartY > 38;
+      const back = this.pointerPlayer === 2 ? this.isBackHeldP2() : this.isBackHeld();
       let intent = this.pointerIntent;
       if (this.pointerBtn === 0 && dragUp) intent = "lob";
-      else if (this.pointerBtn === 2 && (dragDown || this.isBackHeld())) intent = "drop";
-      this.fireSwing(pwr, intent);
+      else if (this.pointerBtn === 2 && (dragDown || back)) intent = "drop";
+      this.fireSwingFor(this.pointerPlayer, pwr, intent);
     });
   }
 
@@ -316,15 +371,43 @@ export class InputController {
       }
       if (this.cb.isOverlayOpen() || e.repeat || this.cb.isSpectator?.()) return;
 
+      // Split-Screen P2 right-hand keyboard controls (Arrows nudge P2 in readNudgeP2)
+      if (this.cb.isDuo?.()) {
+        if (e.code.startsWith("Arrow")) {
+          e.preventDefault();
+          return;
+        }
+        if (e.code === "Enter" || e.code === "NumpadEnter") {
+          e.preventDefault();
+          this.fireSwingFor(2, 0.78, "drive");
+          return;
+        }
+        if (e.code === "Slash" || e.code === "ShiftRight" || e.code === "Numpad0") {
+          e.preventDefault();
+          this.fireSwingFor(2, 0.74, this.isBackHeldP2() ? "drop" : "slice");
+          return;
+        }
+        if (e.code === "Period" || e.code === "NumpadDecimal") {
+          e.preventDefault();
+          this.fireSwingFor(2, 0.72, "lob");
+          return;
+        }
+        if (e.code === "Comma" || e.code === "Quote") {
+          e.preventDefault();
+          this.fireSwingFor(2, 0.56, "drop");
+          return;
+        }
+      }
+
       if (e.code === "Space") {
         e.preventDefault();
         if (this.cb.isServeReady()) {
           this.fireSwing(0.75, "drive");
         } else {
           this.keyChargeStart = performance.now();
-          this.keyChargeIntent = e.shiftKey ? "slice" : "drive";
+          this.keyChargeIntent = e.shiftKey && !this.keys.has("ShiftRight") ? "slice" : "drive";
         }
-      } else if (e.code === "KeyX" || e.code === "ShiftLeft" || e.code === "ShiftRight") {
+      } else if (e.code === "KeyX" || e.code === "ShiftLeft" || (!this.cb.isDuo?.() && e.code === "ShiftRight")) {
         e.preventDefault();
         this.fireSwing(0.74, this.isBackHeld() ? "drop" : "slice");
       } else if (e.code === "KeyC") {
@@ -351,76 +434,95 @@ export class InputController {
   }
 
   private pollGamepad(nowMs: number): void {
+    this.gamepad.nx = 0;
+    this.gamepad.nz = 0;
+    this.gamepad.nx2 = 0;
+    this.gamepad.nz2 = 0;
     if (!navigator.getGamepads) return;
-    const pads = navigator.getGamepads();
-    let pad: Gamepad | null = null;
-    for (const p of pads) {
-      if (p && p.connected) {
-        pad = p;
-        break;
-      }
+    const raw = navigator.getGamepads();
+    const list: Gamepad[] = [];
+    for (const p of raw) {
+      if (p && p.connected) list.push(p);
     }
-    if (!pad) {
-      this.gamepad.nx = 0;
-      this.gamepad.nz = 0;
-      return;
-    }
+    if (!list.length) return;
+
     if (!this.gamepad.connected) {
       this.gamepad.connected = true;
-      this.gamepad.name = pad.id.slice(0, 22);
-      this.cb.onGamepadStatusChange(true, "Gamepad Ready");
+      this.gamepad.name = list[0].id.slice(0, 22);
+      this.cb.onGamepadStatusChange(true, list.length >= 2 ? "2 Gamepads" : "Gamepad Ready");
     }
 
-    // Left stick + D-pad court shading & net-rush
-    const ax = Math.abs(pad.axes[0] || 0) > 0.2 ? -(pad.axes[0] || 0) : 0; // screen-left = +X
-    const az = Math.abs(pad.axes[1] || 0) > 0.2 ? -(pad.axes[1] || 0) : 0; // up = +Z
-    const dpL = pad.buttons[14]?.pressed ? 1 : 0;
-    const dpR = pad.buttons[15]?.pressed ? -1 : 0;
-    const dpU = pad.buttons[12]?.pressed ? 1 : 0;
-    const dpD = pad.buttons[13]?.pressed ? -1 : 0;
-    this.gamepad.nx = clamp(ax + dpL + dpR, -1, 1);
-    this.gamepad.nz = clamp(az + dpU + dpD, -1, 1);
+    // In Split-Screen 2P: 1 gamepad plays P2 (so P1 keeps keyboard/mouse/Wii); 2 gamepads play P1 & P2!
+    const duo = !!this.cb.isDuo?.();
+    const owners: Array<1 | 2> = duo ? (list.length >= 2 ? [1, 2] : [2]) : [1];
 
-    const pressed = (idx: number) => !!pad!.buttons[idx]?.pressed;
-    const justDown = (idx: number) => pressed(idx) && !this.gamepad.prevBtns[idx];
-    const justUp = (idx: number) => !pressed(idx) && this.gamepad.prevBtns[idx];
+    for (let pi = 0; pi < Math.min(list.length, owners.length); pi++) {
+      const pad = list[pi];
+      const player = owners[pi];
+      const prev = this.gamepad.prevBtnsMap.get(pad.index) || new Array<boolean>(16).fill(false);
 
-    if (justDown(0) || justDown(1) || justDown(2) || justDown(3) || justDown(9)) {
-      this.cb.onAudioUnlock();
-      if (this.cb.onSkipReplay()) {
-        for (let i = 0; i < 16; i++) this.gamepad.prevBtns[i] = pressed(i);
-        return;
+      const ax = Math.abs(pad.axes[0] || 0) > 0.2 ? -(pad.axes[0] || 0) : 0;
+      const az = Math.abs(pad.axes[1] || 0) > 0.2 ? -(pad.axes[1] || 0) : 0;
+      const dpL = pad.buttons[14]?.pressed ? 1 : 0;
+      const dpR = pad.buttons[15]?.pressed ? -1 : 0;
+      const dpU = pad.buttons[12]?.pressed ? 1 : 0;
+      const dpD = pad.buttons[13]?.pressed ? -1 : 0;
+      const nx = clamp(ax + dpL + dpR, -1, 1);
+      const nz = clamp(az + dpU + dpD, -1, 1);
+      if (player === 1) {
+        this.gamepad.nx = nx;
+        this.gamepad.nz = nz;
+      } else {
+        this.gamepad.nx2 = nx;
+        this.gamepad.nz2 = nz;
       }
-    }
 
-    if (justDown(9)) {
-      this.cb.onPauseToggle();
-    } else if (this.cb.isOverlayOpen()) {
-      if (justDown(0)) this.cb.onOverlayConfirm();
-    } else {
-      // A (btn 0) = tap/hold charge Drive (or immediate toss on serveReady)
-      if (justDown(0)) {
-        if (this.cb.isServeReady()) this.fireSwing(0.75, "drive");
-        else {
-          this.gamepad.chargeStart = nowMs;
-          this.gamepad.chargeIntent = "drive";
+      const pressed = (idx: number) => !!pad.buttons[idx]?.pressed;
+      const justDown = (idx: number) => pressed(idx) && !prev[idx];
+      const justUp = (idx: number) => !pressed(idx) && prev[idx];
+
+      if (justDown(0) || justDown(1) || justDown(2) || justDown(3) || justDown(9)) {
+        this.cb.onAudioUnlock();
+        if (this.cb.onSkipReplay()) {
+          const next = new Array<boolean>(16);
+          for (let i = 0; i < 16; i++) next[i] = pressed(i);
+          this.gamepad.prevBtnsMap.set(pad.index, next);
+          continue;
         }
       }
-      if (justUp(0) && this.gamepad.chargeStart > 0) {
-        const held = nowMs - this.gamepad.chargeStart;
-        this.gamepad.chargeStart = 0;
-        const pwr = held < 120 ? 0.74 : clamp((held - 60) / 310, 0.56, 1.0);
-        this.fireSwing(pwr, "drive");
-      }
-      // B (btn 1) = Slice (or Drop if pulling back)
-      if (justDown(1)) this.fireSwing(0.74, this.isBackHeld() ? "drop" : "slice");
-      // X (btn 2) = Drop Shot
-      if (justDown(2)) this.fireSwing(0.56, "drop");
-      // Y (btn 3) = Lob
-      if (justDown(3)) this.fireSwing(0.72, "lob");
-    }
 
-    for (let i = 0; i < 16; i++) this.gamepad.prevBtns[i] = pressed(i);
+      if (justDown(9)) {
+        this.cb.onPauseToggle();
+      } else if (this.cb.isOverlayOpen()) {
+        if (justDown(0)) this.cb.onOverlayConfirm();
+      } else if (!this.cb.isSpectator?.()) {
+        const back = player === 2 ? this.isBackHeldP2() : this.isBackHeld();
+        if (player === 1) {
+          if (justDown(0)) {
+            if (this.cb.isServeReady()) this.fireSwingFor(1, 0.75, "drive");
+            else {
+              this.gamepad.chargeStart = nowMs;
+              this.gamepad.chargeIntent = "drive";
+            }
+          }
+          if (justUp(0) && this.gamepad.chargeStart > 0) {
+            const held = nowMs - this.gamepad.chargeStart;
+            this.gamepad.chargeStart = 0;
+            const pwr = held < 120 ? 0.74 : clamp((held - 60) / 310, 0.56, 1.0);
+            this.fireSwingFor(1, pwr, "drive");
+          }
+        } else if (justDown(0) || justDown(7)) {
+          this.fireSwingFor(2, 0.80, "drive");
+        }
+        if (justDown(1) || (player === 2 && justDown(6))) this.fireSwingFor(player, 0.74, back ? "drop" : "slice");
+        if (justDown(2)) this.fireSwingFor(player, 0.56, "drop");
+        if (justDown(3)) this.fireSwingFor(player, 0.72, "lob");
+      }
+
+      const next = new Array<boolean>(16);
+      for (let i = 0; i < 16; i++) next[i] = pressed(i);
+      this.gamepad.prevBtnsMap.set(pad.index, next);
+    }
   }
 
   public rumble(ms: number): void {

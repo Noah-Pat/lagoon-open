@@ -9,6 +9,7 @@ import {
   clamp,
   DEG,
   FLOODLIGHT_XZ,
+  L,
   LANTERN_XZ,
   lerp,
   NET,
@@ -305,6 +306,11 @@ export class GameRenderer {
     ex: 0, ey: 5.5, ez: -9.8, tx: 0, ty: 0.9, tz: 11.5,
     shake: 0, zoomPunch: 0, orbitA: 0, customizerYaw: 0.25,
   };
+  public cam2: CameraRig = {
+    ex: 0, ey: 5.5, ez: -9.8, tx: 0, ty: 0.9, tz: 11.5,
+    shake: 0, zoomPunch: 0, orbitA: 0, customizerYaw: 0.25,
+  };
+  private splitOn = false;
 
   public textures: TextureBundle;
   public geos: SharedGeos;
@@ -819,11 +825,18 @@ export class GameRenderer {
     this.resize();
   }
 
+  public setSplit(on: boolean): void {
+    if (on === this.splitOn) return;
+    this.splitOn = on;
+    this.resize();
+  }
+
   public resize(): void {
     const q = QUALITY_TIERS[this.qualIdx];
     this.DPR = Math.min(q.dprCap, window.devicePixelRatio || 1);
     this.W = Math.max(1, this.canvas.clientWidth);
     this.H = Math.max(1, this.canvas.clientHeight);
+    const viewW = this.splitOn ? Math.max(1, Math.floor(this.W / 2)) : this.W;
     this.renderer.setPixelRatio(this.DPR);
     this.renderer.setSize(this.W, this.H, false);
 
@@ -836,11 +849,11 @@ export class GameRenderer {
       this.lastSamples = q.msaa;
     }
     this.composer.setPixelRatio(this.DPR);
-    this.composer.setSize(this.W, this.H);
+    this.composer.setSize(viewW, this.H);
     // Keep unused writeBuffer tiny (1x1, 0 MSAA) so it costs zero VRAM
     this.composer.renderTarget1.setSize(1, 1);
 
-    const effW = Math.max(2, Math.floor(this.W * this.DPR));
+    const effW = Math.max(2, Math.floor(viewW * this.DPR));
     const effH = Math.max(2, Math.floor(this.H * this.DPR));
     const halfW = Math.max(2, Math.floor(effW * 0.5));
     const halfH = Math.max(2, Math.floor(effH * 0.5));
@@ -880,7 +893,7 @@ export class GameRenderer {
       gu.uAoStrength.value = 0.0;
       gu.tAO.value = this.dummyWhiteTex;
     }
-    this.camera.aspect = this.W / this.H;
+    this.camera.aspect = viewW / this.H;
     this.camera.updateProjectionMatrix();
   }
 
@@ -905,6 +918,83 @@ export class GameRenderer {
     this.cam.tx = 0;
     this.cam.ty = 0.95;
     this.cam.tz = NET;
+  }
+
+  public snapGameplayCam2(p2: PlayerState): void {
+    this.cam2.ex = -p2.x * 0.5;
+    this.cam2.ey = 4.9;
+    this.cam2.ez = -9.6;
+    this.cam2.tx = 0;
+    this.cam2.ty = 0.95;
+    this.cam2.tz = NET;
+  }
+
+  /** Updates P2's split-screen camera in P2's mirrored coordinate frame (near baseline at z ≈ 0). */
+  public updateCamera2(dt: number, game: GameState, p2: PlayerState, ball: BallState): void {
+    this.cam2.shake = Math.max(0, this.cam2.shake - dt * 3.4);
+    this.cam2.zoomPunch = Math.max(0, this.cam2.zoomPunch - dt * 2.4);
+    const ph = game.phase;
+    if (ph === "title" || ph === "matchOver" || ph === "trainOver") {
+      this.cam2.orbitA += dt * 0.14;
+      const k = clamp(dt * 2, 0, 1);
+      this.cam2.ex = lerp(this.cam2.ex, Math.sin(this.cam2.orbitA) * 14.5, k);
+      this.cam2.ey = lerp(this.cam2.ey, 6.2 + Math.sin(this.cam2.orbitA * 1.5) * 0.8, k);
+      this.cam2.ez = lerp(this.cam2.ez, NET - Math.cos(this.cam2.orbitA) * 21.5, k);
+      this.cam2.tx = lerp(this.cam2.tx, 0, k);
+      this.cam2.ty = lerp(this.cam2.ty, 1.0, k);
+      this.cam2.tz = lerp(this.cam2.tz, NET, k);
+      return;
+    }
+    const px = -p2.x;
+    const bx = ball.visible ? -ball.x : 0;
+    const by = ball.visible ? ball.y : 0;
+    const bz = ball.visible ? L - ball.z : NET;
+    const wantEx = clamp(px * 0.45 + bx * 0.12, -4.4, 4.4);
+    const wantEy = 4.8 + (ball.visible ? clamp(by * 0.14, 0, 0.9) : 0);
+    const wantEz = -9.6 + (ball.visible ? clamp((bz - NET) * 0.04, -0.5, 0.7) : 0);
+    const wantTx = clamp(bx * 0.24 + px * 0.14, -2.8, 2.8);
+    const wantTy = 0.85 + (ball.visible ? clamp(by * 0.14, 0, 1.0) : 0);
+    const wantTz = NET + (ball.visible ? clamp((bz - NET) * 0.22, -2.4, 3.0) : 0);
+    const k = clamp(dt * 4.5, 0, 1);
+    this.cam2.ex = lerp(this.cam2.ex, wantEx, k);
+    this.cam2.ey = lerp(this.cam2.ey, wantEy, k);
+    this.cam2.ez = lerp(this.cam2.ez, wantEz, k);
+    this.cam2.tx = lerp(this.cam2.tx, wantTx, k);
+    this.cam2.ty = lerp(this.cam2.ty, wantTy, k);
+    this.cam2.tz = lerp(this.cam2.tz, wantTz, k);
+  }
+
+  private placeCamera(c: CameraRig, mirrored: boolean, aspect: number): void {
+    this.camera.fov = ((aspect < 1 ? 56 : 45) * DEG - c.zoomPunch * 0.09) / DEG;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+    const shX = (Math.random() - 0.5) * c.shake * 0.24;
+    const shY = (Math.random() - 0.5) * c.shake * 0.18;
+    if (mirrored) {
+      this.camera.position.set(-(c.ex + shX), c.ey + shY, L - c.ez);
+      this.camera.lookAt(-c.tx, c.ty, L - c.tz);
+    } else {
+      this.camera.position.set(c.ex + shX, c.ey + shY, c.ez);
+      this.camera.lookAt(c.tx, c.ty, c.tz);
+    }
+    this.camera.updateMatrixWorld();
+    this.sky.position.copy(this.camera.position);
+  }
+
+  private updateLensFlare(aspect: number, now: number): void {
+    this._sunP.copy(this.camera.position).addScaledVector(this._sunDir, 100);
+    this.camera.getWorldDirection(this._fwd);
+    const gu = this.gradePass.uniforms;
+    if (this._fwd.dot(this._sunDir) > 0.05) {
+      this._sunP.project(this.camera);
+      gu.uSunUV.value.set(this._sunP.x * 0.5 + 0.5, this._sunP.y * 0.5 + 0.5);
+      gu.uSunVis.value = 1;
+    } else {
+      gu.uSunUV.value.set(-2, -2);
+      gu.uSunVis.value = 0;
+    }
+    gu.uAspect.value = aspect;
+    gu.uTime.value = now;
   }
 
   public updateCamera(
@@ -1135,18 +1225,12 @@ export class GameRenderer {
       this.venues.trainingBasket.visible = game.mode === "training";
     }
 
-    // Update Camera
-    const aspect = this.W / this.H;
-    this.camera.fov = ((aspect < 1 ? 56 : 45) * DEG - this.cam.zoomPunch * 0.09) / DEG;
-    this.camera.aspect = aspect;
-    this.camera.updateProjectionMatrix();
-    const shX = (Math.random() - 0.5) * this.cam.shake * 0.24;
-    const shY = (Math.random() - 0.5) * this.cam.shake * 0.18;
-    this.camera.position.set(this.cam.ex + shX, this.cam.ey + shY, this.cam.ez);
-    this.camera.lookAt(this.cam.tx, this.cam.ty, this.cam.tz);
-    this.camera.updateMatrixWorld();
+    // Split-Screen 2P viewport mode
+    this.setSplit(game.mode === "duo" && game.phase !== "title");
+    const viewW = this.splitOn ? Math.max(1, Math.floor(this.W / 2)) : this.W;
+    const aspect = viewW / this.H;
+    this.placeCamera(this.cam, false, aspect);
 
-    this.sky.position.copy(this.camera.position);
     this.skyUniforms.uTime.value = now;
     if (this.water) (this.water.material as THREE.ShaderMaterial).uniforms.time.value = now;
 
@@ -1286,6 +1370,20 @@ export class GameRenderer {
             );
           }
         }
+        if (!isSpectator && !replay.active && game.mode === "duo" && ball.visible && ball.live && ball.lastHitter === 0 && game.phase === "rally") {
+          const p2 = players[1];
+          if (p2.aimTarget && ball.bounceCount === 0 && p2.aimTarget.z > NET) {
+            this.vfx.drawRing(p2.aimTarget.x, 0.024, p2.aimTarget.z, 0.34 + Math.sin(now * 14) * 0.05, [0.40, 0.92, 0.96], 0.76, 0.74, 0);
+          }
+          const dz2 = p2.z - ball.z;
+          const dx2 = Math.abs(ball.x - p2.x);
+          if (dz2 > -1.1 && dz2 < 3.6 && dx2 < 3.5) {
+            const inSweet = Math.abs(dz2 - 0.26) < 0.42 && dx2 <= 2.25;
+            const inDive = dx2 > 2.25 && dx2 <= 3.45;
+            const rCol: RGB = inSweet ? [1.0, 0.90, 0.26] : inDive ? [1.0, 0.48, 0.22] : dz2 < 1.85 ? [0.35, 0.94, 0.88] : [1.0, 1.0, 1.0];
+            this.vfx.drawRing(p2.x, 0.026, p2.z - 0.25, clamp(0.45 + Math.abs(dz2 - 0.26) * 0.24, 0.45, 1.25), rCol, inSweet ? 0.94 : 0.48, 0.78, inSweet ? 1 : 0);
+          }
+        }
         if (game.phase === "toss" && ball.visible) {
           const dtA = Math.abs(game.tossT - TOSS_VY / G);
           if (dtA < 0.16) {
@@ -1296,24 +1394,29 @@ export class GameRenderer {
       }
     );
 
-    // Lens flare sun projection
-    this._sunP.copy(this.camera.position).addScaledVector(this._sunDir, 100);
-    this.camera.getWorldDirection(this._fwd);
-    const gu = this.gradePass.uniforms;
-    if (this._fwd.dot(this._sunDir) > 0.05) {
-      this._sunP.project(this.camera);
-      gu.uSunUV.value.set(this._sunP.x * 0.5 + 0.5, this._sunP.y * 0.5 + 0.5);
-      gu.uSunVis.value = 1;
-    } else {
-      gu.uSunUV.value.set(-2, -2);
-      gu.uSunVis.value = 0;
-    }
-    gu.uAspect.value = aspect;
-    gu.uTime.value = now;
-
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
-    this.composer.render();
+    if (!this.splitOn) {
+      this.updateLensFlare(aspect, now);
+      this.composer.render();
+    } else {
+      // Split-Screen 2P: render P1 on left half, P2 (mirrored) on right half, reusing pass 0's shadow map!
+      this.renderer.setScissorTest(true);
+      this.updateLensFlare(aspect, now);
+      this.renderer.setViewport(0, 0, viewW, this.H);
+      this.renderer.setScissor(0, 0, viewW, this.H);
+      this.composer.render();
+
+      this.renderer.shadowMap.needsUpdate = false;
+      this.placeCamera(this.cam2, true, aspect);
+      this.updateLensFlare(aspect, now);
+      this.renderer.setViewport(viewW, 0, this.W - viewW, this.H);
+      this.renderer.setScissor(viewW, 0, this.W - viewW, this.H);
+      this.composer.render();
+
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, this.W, this.H);
+    }
     this.lastRenderCalls = this.renderer.info.render.calls;
     this.lastRenderTris = this.renderer.info.render.triangles;
   }

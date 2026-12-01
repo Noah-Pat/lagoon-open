@@ -66,6 +66,8 @@ interface EngineUiHooks {
   updateTrainHud: () => void;
   updateTelemetry: (mph?: number, isRocket?: boolean) => void;
   updateServeMeter: (visible: boolean, pct: number) => void;
+  updateServeMeter2?: (visible: boolean, pct: number) => void;
+  feedback2?: (label: string, detail?: string, isCrit?: boolean) => void;
   setHint: () => void;
   showEnd: () => void;
   showTrainEnd: () => void;
@@ -144,6 +146,9 @@ export class GameEngine {
   public netActorSlot: PlayerSlot = 0;
   public netActorSeq: number | undefined = undefined;
   public netPredictMode = false;
+  public duoLastSwing = -9;
+  public duoNudge = { x: 0, z: 0 };
+  public duoAimNext: "team0" | "team1" | null = null;
   public lastMph = 0;
   public trophyCeremony = false;
   private pendingReplayLabel: string | null = null;
@@ -235,6 +240,9 @@ export class GameEngine {
     if (this.game.mode === "net" && this.ui.getNetTeamNames) {
       return this.ui.getNetTeamNames();
     }
+    if (this.game.mode === "duo") {
+      return this.game.config.discipline === "doubles" ? ["P1 + Partner", "P2 + Partner"] : ["P1", "P2"];
+    }
     const o = CAST[this.game.config.oppId] || CAST.reef;
     if (this.game.config.discipline === "doubles") {
       const op = CAST[this.game.config.oppPartnerId] || getPartnerRival(o.id);
@@ -251,6 +259,16 @@ export class GameEngine {
     if (this.game.mode === "net" && this.ui.getNetSlotAvatars) {
       const avs = this.ui.getNetSlotAvatars();
       for (let i = 0; i < 4; i++) this._slotAvatars[i] = avs[i] || BUDDY_AVATAR;
+      this._slotAvatars.length = 4;
+      return this._slotAvatars;
+    }
+    if (this.game.mode === "duo") {
+      const p1P = CAST[this.game.config.partnerId] || CAST.sunny;
+      const p2P = CAST[this.game.config.oppPartnerId] || CAST.pippa;
+      this._slotAvatars[0] = this.career.avatar;
+      this._slotAvatars[1] = BUDDY_AVATAR;
+      this._slotAvatars[2] = p1P.avatar;
+      this._slotAvatars[3] = p2P.avatar;
       this._slotAvatars.length = 4;
       return this._slotAvatars;
     }
@@ -274,10 +292,91 @@ export class GameEngine {
 
   public isTeamDualControl(team: 0 | 1): boolean {
     if (this.game.config.discipline !== "doubles" || this.game.mode === "training") return false;
+    if (this.game.mode === "duo") return !this.settings.aiPartner;
     if (this.game.mode !== "net") return !this.settings.aiPartner && team === 0;
     const kinds = this.ui.getNetSeatKinds?.();
     if (!kinds) return true;
     return team === 0 ? kinds[2] === "dual" : kinds[3] === "dual";
+  }
+
+  /** Rotates the entire court state 180° so Team 1 (slots 1/3) can execute identical near-court rules. */
+  public mirrorWorld(): void {
+    const ps = this.players;
+    [ps[0], ps[1]] = [ps[1], ps[0]];
+    [ps[2], ps[3]] = [ps[3], ps[2]];
+    ps[0].slot = 0; ps[0].team = 0;
+    ps[1].slot = 1; ps[1].team = 1;
+    ps[2].slot = 2; ps[2].team = 0;
+    ps[3].slot = 3; ps[3].team = 1;
+    for (const p of ps) {
+      p.x = -p.x; p.tx = -p.tx; p.homeX = -p.homeX;
+      p.z = L - p.z; p.tz = L - p.tz; p.homeZ = L - p.homeZ;
+      p.vx = -p.vx; p.vz = -p.vz; p.prevVx = -p.prevVx; p.prevVz = -p.prevVz;
+      if (p.aimTarget) p.aimTarget = { x: -p.aimTarget.x, z: L - p.aimTarget.z };
+    }
+
+    const b = this.ball;
+    b.x = -b.x; b.z = L - b.z; b.vx = -b.vx; b.vz = -b.vz;
+    b.w = { x: -b.w.x, y: b.w.y, z: -b.w.z };
+    if (b.lastHitter >= 0) b.lastHitter = 1 - b.lastHitter;
+    if (b.lastSlot >= 0) b.lastSlot = b.lastSlot ^ 1;
+
+    const g = this.game;
+    g.server = (1 - g.server) as 0 | 1;
+    g.serverSlot = g.serverSlot ^ 1;
+    g.pts = [g.pts[1], g.pts[0]];
+    g.tbPts = [g.tbPts[1], g.tbPts[0]];
+    g.games = [g.games[1], g.games[0]];
+    if (g.winner >= 0) g.winner = (1 - g.winner) as 0 | 1;
+
+    for (const q of this.trail) { q.x = -q.x; q.z = L - q.z; }
+    for (const m of this.marks) { m.x = -m.x; m.z = L - m.z; }
+  }
+
+  public startDuo(config?: Partial<MatchConfig>): void {
+    this.duoLastSwing = -9;
+    this.duoNudge.x = this.duoNudge.z = 0;
+    this.duoAimNext = null;
+    this.startMatch(config, "duo");
+    this.renderer.snapGameplayCam2(this.cpu);
+    const fmt = this.game.config.format === "1game" ? "1 Game" : this.game.config.format === "6games" ? "6-Game Set" : "First to 3";
+    this.ui.showMsg("Split Screen 2P", `${fmt} · P1 serves first`, 1700);
+  }
+
+  public duoP2Swing(power: number, intent: ShotIntent = "drive"): void {
+    if (this.game.mode !== "duo" || this.game.paused) return;
+    const valid: ShotIntent[] = ["drive", "slice", "lob", "drop"];
+    const safeIntent: ShotIntent = valid.includes(intent) ? intent : "drive";
+    const sx = this.nudge.x;
+    const sz = this.nudge.z;
+    const savedLastSwing = this.game.lastSwing;
+    const savedLob = this.game.lobArmed;
+
+    this.mirrorWorld();
+    this.netCtx = "remote";
+    this.netActorSlot = 1;
+    this.sfx.panFlip = -1;
+    this.nudge.x = this.duoNudge.x;
+    this.nudge.z = this.duoNudge.z;
+    this.game.lastSwing = this.duoLastSwing;
+    this.game.lobArmed = false;
+
+    try {
+      this.executeNearSlotSwing(0, clamp(power, 0, 1), safeIntent, {
+        allowDualControl: this.isTeamDualControl(1),
+      });
+    } finally {
+      this.duoLastSwing = this.game.lastSwing;
+      this.game.lastSwing = savedLastSwing;
+      this.game.lobArmed = savedLob;
+      this.nudge.x = sx;
+      this.nudge.z = sz;
+      this.netCtx = "local";
+      this.netActorSlot = 0;
+      this.sfx.panFlip = 1;
+      this.mirrorWorld();
+    }
+    this.ui.setHint();
   }
 
   public getVisibleSlots(): boolean[] {
@@ -475,14 +574,19 @@ export class GameEngine {
       return rid && CAST[rid] ? CAST[rid].speed : fallback;
     };
     this.you.speed = 5.9;
+    const isDuo = this.game.mode === "duo";
     this.cpu.speed = isNet
       ? seatKinds?.[1] === "bot" ? botSpeed(1, 4.35) : this.you.speed
+      : isDuo
+      ? this.you.speed
       : o.speed * Math.min(1.25, paceMult);
     this.partner.speed = isNet
       ? seatKinds?.[2] === "bot" ? botSpeed(2, 4.45) : this.you.speed
       : 5.65;
     this.cpuPartner.speed = isNet
       ? seatKinds?.[3] === "bot" ? botSpeed(3, 4.35) : this.you.speed
+      : isDuo
+      ? 5.65
       : op.speed * Math.min(1.22, paceMult);
 
     for (const p of this.players) {
@@ -506,7 +610,11 @@ export class GameEngine {
     farNet.role = "net";
 
     const sSign = d ? 1 : -1;
-    const serverIsBot = isNet ? this.isNetBotSlot(srvSlot) : this.game.server === 1;
+    const serverIsBot = isNet
+      ? this.isNetBotSlot(srvSlot)
+      : isDuo
+      ? isDbl && srvSlot >= 2 && this.settings.aiPartner
+      : this.game.server === 1;
     if (this.game.server === 0) {
       this.placePlayer(nearBase, sSign * 0.75, -0.4);
       this.placePlayer(farBase, -sSign * 2.3, L + 0.8);
@@ -539,23 +647,25 @@ export class GameEngine {
     this.updateLed();
   }
 
-  public applyJuiceCam(isCrit: boolean, isRocket: boolean): void {
+  public applyJuiceCam(isCrit: boolean, isRocket: boolean, useCam2 = false): void {
+    const c = useCam2 ? this.renderer.cam2 : this.renderer.cam;
     if (isRocket) {
-      this.renderer.cam.shake = 0.95;
-      this.renderer.cam.zoomPunch = 1.0;
+      c.shake = 0.95;
+      c.zoomPunch = 1.0;
     } else if (isCrit) {
-      this.renderer.cam.shake = 0.50;
-      this.renderer.cam.zoomPunch = 0.55;
+      c.shake = 0.50;
+      c.zoomPunch = 0.55;
     } else {
-      this.renderer.cam.shake = Math.max(this.renderer.cam.shake, 0.16);
+      c.shake = Math.max(c.shake, 0.16);
     }
   }
 
   private triggerImpactJuice(isCrit: boolean, isRocket: boolean, col: RGB): void {
     if (this.netCtx === "remote") {
-      this.ui.onNetEvent?.({ k: "juice", a: [isCrit, isRocket], slot: this.netActorSlot, seq: this.netActorSeq });
+      if (this.game.mode === "duo") this.applyJuiceCam(isCrit, isRocket, true);
+      else this.ui.onNetEvent?.({ k: "juice", a: [isCrit, isRocket], slot: this.netActorSlot, seq: this.netActorSeq });
     } else {
-      this.applyJuiceCam(isCrit, isRocket);
+      this.applyJuiceCam(isCrit, isRocket, false);
     }
 
     if (isRocket) {
@@ -812,6 +922,10 @@ export class GameEngine {
           this.cpu.splitT = 0.24;
           if (isDbl) this.cpuPartner.splitT = 0.24;
           this.ui.setNetAimNext?.(this.netActorSlot % 2 === 1 ? "team0" : "team1");
+        } else if (this.game.mode === "duo") {
+          this.cpu.splitT = 0.24;
+          if (isDbl) this.cpuPartner.splitT = 0.24;
+          this.duoAimNext = this.netActorSlot === 1 ? "team0" : "team1";
         }
       }
 
@@ -887,6 +1001,12 @@ export class GameEngine {
       this.cpu.splitT = 0.24;
       if (this.game.config.discipline === "doubles") this.cpuPartner.splitT = 0.24;
       this.ui.setNetAimNext?.(this.netActorSlot % 2 === 1 ? "team0" : "team1");
+      return;
+    }
+    if (this.game.mode === "duo") {
+      this.cpu.splitT = 0.24;
+      if (this.game.config.discipline === "doubles") this.cpuPartner.splitT = 0.24;
+      this.duoAimNext = this.netActorSlot === 1 ? "team0" : "team1";
       return;
     }
     if (this.game.mode !== "training") {
@@ -1053,6 +1173,9 @@ export class GameEngine {
       if (isDbl && this.isNetBotSlot(3)) farCandidates.push(this.cpuPartner);
       if (this.isNetBotSlot(1)) farCandidates.push(this.cpu);
       if (farCandidates.length === 0) return;
+    } else if (this.game.mode === "duo") {
+      if (isDbl && this.settings.aiPartner) farCandidates.push(this.cpuPartner);
+      else return;
     } else if (isAiMode) {
       if (isDbl) farCandidates.push(this.cpuPartner, this.cpu);
       else farCandidates.push(this.cpu);
@@ -1316,16 +1439,18 @@ export class GameEngine {
     this.game.faults = 0;
     const o = CAST[this.game.config.oppId] || CAST.reef;
     const isNet = this.game.mode === "net";
-    const isAce = this.game.strokes === 1 && w === this.game.server && (isNet || this.game.server === 0);
+    const isDuo = this.game.mode === "duo";
+    const isPvp = isNet || isDuo;
+    const isAce = this.game.strokes === 1 && w === this.game.server && (isPvp || this.game.server === 0);
 
     if (isAce) {
       reason = "ACE!";
       if (w === 0) {
         this.game.stats.aces++;
-        if (!isNet) this.career.aces++;
+        if (!isPvp) this.career.aces++;
       }
       this.lastPointSnapshot = { isBig: true, label: "ACE REPLAY" };
-    } else if (this.ball.touched === "cord" && (isNet || w === 0)) {
+    } else if (this.ball.touched === "cord" && (isPvp || w === 0)) {
       reason = "Net cord!";
     }
     if (w === 0 && (reason === "Winner!" || reason === "ACE!" || reason === "Net cord!")) {
@@ -1340,7 +1465,7 @@ export class GameEngine {
       this.lastPointSnapshot = { isBig: true, label: "MATCH POINT REPLAY" };
     }
 
-    if (isMatch && !isNet) {
+    if (isMatch && !isPvp) {
       const delta = computeSkillDelta(this.career, w === 0, o, {
         gamesFor: this.game.games[0],
         gamesAgainst: this.game.games[1],
@@ -1386,11 +1511,13 @@ export class GameEngine {
         this.ui.onNetEvent?.({ k: "rumP", a: [isGame ? [85, 55, 85] : [65]], slot: 2 });
       }
     } else {
-      this.crowd.cheer = isNet ? (isMatch || isGame || reason === "ACE!" ? 1.0 : 0.55) : 0.25;
-      if (isNet) {
-        this.ui.onNetEvent?.({ k: "rumP", a: [isGame ? [85, 55, 85] : [65]], slot: 1 });
-        if (this.game.config.discipline === "doubles") {
-          this.ui.onNetEvent?.({ k: "rumP", a: [isGame ? [85, 55, 85] : [65]], slot: 3 });
+      this.crowd.cheer = isPvp ? (isMatch || isGame || reason === "ACE!" ? 1.0 : 0.55) : 0.25;
+      if (isPvp) {
+        if (isNet) {
+          this.ui.onNetEvent?.({ k: "rumP", a: [isGame ? [85, 55, 85] : [65]], slot: 1 });
+          if (this.game.config.discipline === "doubles") {
+            this.ui.onNetEvent?.({ k: "rumP", a: [isGame ? [85, 55, 85] : [65]], slot: 3 });
+          }
         }
         if (isMatch) this.renderer.vfx.burstConfetti(this.cpu.x, 1.5, this.cpu.z - 2, 100);
         else if (isGame || reason === "ACE!") this.renderer.vfx.burstConfetti(this.cpu.x, 1.8, this.cpu.z - 1.5, 48);
@@ -1404,8 +1531,8 @@ export class GameEngine {
     if (isGame && !isMatch) this.music.setMood("transition");
     if (isMatch) this.music.setMood("victory");
 
-    // Schedule skippable slow-mo instant replay on Aces, Smashes, and Match Points (offline modes)
-    if (!isNet && this.lastPointSnapshot.isBig && !this.replay.hawkeye.active) {
+    // Schedule skippable slow-mo instant replay on Aces, Smashes, and Match Points (single-player modes)
+    if (!isPvp && this.lastPointSnapshot.isBig && !this.replay.hawkeye.active) {
       this.pendingReplayLabel = this.lastPointSnapshot.label;
     }
     this.lastPointSnapshot = { isBig: false, label: "" };
@@ -1575,11 +1702,28 @@ export class GameEngine {
     this.crowd.cheer = Math.max(0, this.crowd.cheer - dt * 0.35);
     this.crowd.hop += dt * 11;
 
-    // Input nudge
+    // Input nudge (P1 + Split-Screen P2 mirrored auto-run & nudge!)
     const [nx, nz] = this.input.readNudge();
     this.nudge.x = lerp(this.nudge.x, nx, clamp(dt * 12, 0, 1));
     this.nudge.z = lerp(this.nudge.z, nz, clamp(dt * 12, 0, 1));
     this.applyNudgeMove(dt);
+
+    if (this.game.mode === "duo") {
+      const [nx2, nz2] = this.input.readNudgeP2();
+      this.duoNudge.x = lerp(this.duoNudge.x, nx2, clamp(dt * 12, 0, 1));
+      this.duoNudge.z = lerp(this.duoNudge.z, nz2, clamp(dt * 12, 0, 1));
+      if (this.duoAimNext === "team0") {
+        this.aimNearTeam();
+      } else if (this.duoAimNext === "team1") {
+        this.mirrorWorld();
+        this.aimNearTeam();
+        this.mirrorWorld();
+      }
+      this.duoAimNext = null;
+      this.mirrorWorld();
+      this.applyNudgeForSlot(0, this.duoNudge.x, this.duoNudge.z, dt);
+      this.mirrorWorld();
+    }
 
     // Phase timers
     const ph = this.game.phase;
@@ -1630,21 +1774,26 @@ export class GameEngine {
       const yPct = clamp((this.ball.y - 1.1) / 2.1, 0, 1) * 100;
       const isDbl = this.game.config.discipline === "doubles" && this.game.mode !== "training";
       const srvSlot = (isDbl ? this.game.serverSlot : this.game.server) as PlayerSlot;
-      const showLocalMeter =
+      const showP1Meter =
         this.game.mode !== "net"
           ? this.game.server === 0
           : srvSlot === 0 || (srvSlot === 2 && this.isTeamDualControl(0));
-      this.ui.updateServeMeter(showLocalMeter, yPct);
+      const showP2Meter = this.game.mode === "duo" && this.game.server === 1;
+      this.ui.updateServeMeter(showP1Meter, yPct);
+      this.ui.updateServeMeter2?.(showP2Meter, yPct);
       if (this.ball.y < 1.05 && this.ball.vy < 0) {
         this.ball.visible = false;
         this.ui.updateServeMeter(false, 0);
+        this.ui.updateServeMeter2?.(false, 0);
         this.game.phase = "serveReady";
-        if (showLocalMeter) this.ui.feedback("Missed the toss", "click or swing to toss again");
+        if (showP1Meter) this.ui.feedback("Missed the toss", "click or swing to toss again");
+        else if (showP2Meter) this.ui.feedback2?.("Missed the toss", "Enter or click right half to toss again");
         else this.ui.onNetEvent?.({ k: "fb", a: ["Missed the toss", "swing to toss again", false], slot: srvSlot });
         this.ui.setHint();
       }
     } else {
       this.ui.updateServeMeter(false, 0);
+      this.ui.updateServeMeter2?.(false, 0);
     }
 
     // Training drills tick
@@ -1783,6 +1932,9 @@ export class GameEngine {
 
     this.renderer.vfx.updateParticles(dt, venue.waterY);
     this.renderer.updateCamera(dt, this.game, this.you, this.ball, this.replay, this.trophyCeremony);
+    if (this.game.mode === "duo") {
+      this.renderer.updateCamera2(dt, this.game, this.cpu, this.ball);
+    }
   }
 
   private finishMatchFlow(): void {

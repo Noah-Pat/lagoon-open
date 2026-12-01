@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { BALLKID_AVATAR, lerp, NET, smoothstep, TAU, UMPIRE_AVATAR, VENUES } from "../core/constants";
+import { BALLKID_AVATAR, clamp, lerp, NET, smoothstep, TAU, UMPIRE_AVATAR, VENUES } from "../core/constants";
 import type { BallState, GameState, RGB } from "../core/types";
 import { pointLabel } from "../game/rules";
 import type { AssetManager } from "./assets";
@@ -7,25 +7,43 @@ import { buildCharacterRig, bakeSeatedUmpireBody, type CharacterRig, poseBallKid
 import { rgb, type SharedGeos } from "./geometry";
 import { ihash } from "./textures";
 
+type CrowdHairKind = "hairShort" | "hairLong" | "hairBun" | "sunHat";
+
 interface CrowdSeat {
   x: number;
   y: number;
   z: number;
   yaw: number;
   seed: number;
+  scale: number;
+  lean: number;
+  look: number;
+  nod: number;
+  hairKind: CrowdHairKind;
   shirt: RGB;
   skin: RGB;
   hair: RGB;
+  hat: RGB;
   shorts: RGB;
+  shoe: RGB;
+}
+
+interface CrowdHairGroup {
+  im: THREE.InstancedMesh;
+  seats: number[];
 }
 
 export class CourtLife {
   private crowdSeats: CrowdSeat[] = [];
   private crowdParts: Record<string, THREE.InstancedMesh> = {};
+  private crowdHairGroups: CrowdHairGroup[] = [];
   private lastCrowdUpdate = -1;
   private _cm = {
     base: new THREE.Matrix4(),
+    head: new THREE.Matrix4(),
+    t: new THREE.Matrix4(),
     r: new THREE.Matrix4(),
+    s: new THREE.Matrix4(),
     arm: new THREE.Matrix4(),
     tmp: new THREE.Matrix4(),
   };
@@ -47,7 +65,7 @@ export class CourtLife {
     aniso: number,
     ledScreenMesh: THREE.Mesh | null
   ) {
-    // 1. 72 Animated Instanced Spectators on both bleachers
+    // 1. 72 Animated Instanced Spectators on both bleachers (ball-tracking heads, 4 hairstyles/sun hats, legs/shoes, sleeves)
     const palette: RGB[] = [
       [0.96, 0.28, 0.16], [0.98, 0.74, 0.16], [0.16, 0.70, 0.62],
       [0.14, 0.34, 0.52], [0.95, 0.92, 0.84], [0.92, 0.44, 0.56],
@@ -60,9 +78,16 @@ export class CourtLife {
       [0.05, 0.04, 0.03], [0.22, 0.12, 0.05], [0.62, 0.46, 0.18],
       [0.08, 0.06, 0.06], [0.48, 0.20, 0.08],
     ];
+    const hats: RGB[] = [
+      [0.88, 0.76, 0.50], [0.95, 0.93, 0.88], [0.96, 0.42, 0.30], [0.20, 0.64, 0.62],
+    ];
     const shortsC: RGB[] = [
       [0.12, 0.18, 0.24], [0.86, 0.82, 0.74], [0.10, 0.10, 0.12], [0.20, 0.34, 0.44],
     ];
+    const shoesC: RGB[] = [
+      [0.95, 0.94, 0.90], [0.18, 0.22, 0.28], [0.94, 0.40, 0.28], [0.22, 0.62, 0.60],
+    ];
+    const hairKinds: CrowdHairKind[] = ["hairShort", "hairShort", "hairLong", "hairLong", "hairBun", "sunHat"];
 
     let idx = 0;
     for (const side of [-1, 1]) {
@@ -77,29 +102,38 @@ export class CourtLife {
             z: 3.8 + k * 1.32 + (ihash(idx, 5) - 0.5) * 0.14,
             yaw,
             seed: ihash(idx, 13),
+            scale: 0.93 + ihash(idx, 61) * 0.13,
+            lean: (ihash(idx, 83) - 0.3) * 0.12,
+            look: 0,
+            nod: 0,
+            hairKind: hairKinds[Math.floor(ihash(idx, 57) * hairKinds.length)],
             shirt: palette[Math.floor(ihash(idx, 9) * palette.length)],
             skin: skins[Math.floor(ihash(idx, 21) * skins.length)],
             hair: hairs[Math.floor(ihash(idx, 33) * hairs.length)],
+            hat: hats[Math.floor(ihash(idx, 71) * hats.length)],
             shorts: shortsC[Math.floor(ihash(idx, 41) * shortsC.length)],
+            shoe: shoesC[Math.floor(ihash(idx, 97) * shoesC.length)],
           });
           idx++;
         }
       }
     }
 
-    const partDefs: Array<[string, THREE.BufferGeometry, keyof CrowdSeat, number]> = [
-      ["head", geos.crowd.head, "skin", 0.6],
-      ["hair", geos.crowd.hair, "hair", 0.8],
-      ["shirt", geos.crowd.shirt, "shirt", 0.85],
-      ["shorts", geos.crowd.shorts, "shorts", 0.85],
-      ["armL", geos.crowd.armL, "skin", 0.6],
-      ["armR", geos.crowd.armR, "skin", 0.6],
-    ];
-    for (const [key, geo, colKey, rough] of partDefs) {
-      const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: rough }), this.crowdSeats.length);
-      this.crowdSeats.forEach((s, i) => im.setColorAt(i, rgb(s[colKey] as RGB)));
+    const addPart = (
+      key: string,
+      geo: THREE.BufferGeometry,
+      colKey: "skin" | "shirt" | "shorts" | "shoe",
+      rough: number,
+      castShadow = false
+    ) => {
+      const im = new THREE.InstancedMesh(
+        geo,
+        new THREE.MeshStandardMaterial({ roughness: rough, vertexColors: !!geo.attributes.color }),
+        this.crowdSeats.length
+      );
+      this.crowdSeats.forEach((s, i) => im.setColorAt(i, rgb(s[colKey])));
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.castShadow = key === "shirt" || key === "head";
+      im.castShadow = castShadow;
       im.receiveShadow = true;
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false;
@@ -107,12 +141,51 @@ export class CourtLife {
       this.crowdParts[key] = im;
       this.mirrorHidden.push(im);
       this.gtaoHidden.push(im);
-    }
-    // Share a single GPU instanceMatrix buffer across head, hair, shirt, and shorts (4x fewer matrix writes & uploads!)
-    const sharedBodyMatrix = this.crowdParts.head.instanceMatrix;
-    this.crowdParts.hair.instanceMatrix = sharedBodyMatrix;
-    this.crowdParts.shirt.instanceMatrix = sharedBodyMatrix;
+      return im;
+    };
+
+    addPart("head", geos.crowd.head, "skin", 0.6, true);
+    addPart("shirt", geos.crowd.shirt, "shirt", 0.85, true);
+    addPart("shorts", geos.crowd.shorts, "shorts", 0.85, false);
+    addPart("legs", geos.crowd.legs, "skin", 0.6, false);
+    addPart("shoes", geos.crowd.shoes, "shoe", 0.75, false);
+    addPart("armR", geos.crowd.armR, "skin", 0.6, false);
+    addPart("armL", geos.crowd.armL, "skin", 0.6, false);
+    addPart("sleeveR", geos.crowd.sleeveR, "shirt", 0.85, false);
+    addPart("sleeveL", geos.crowd.sleeveL, "shirt", 0.85, false);
+
+    // Share GPU instanceMatrix buffers for rigid body & arm-sleeve pairs (zero redundant CPU matrix writes!)
+    const sharedBodyMatrix = this.crowdParts.shirt.instanceMatrix;
     this.crowdParts.shorts.instanceMatrix = sharedBodyMatrix;
+    this.crowdParts.legs.instanceMatrix = sharedBodyMatrix;
+    this.crowdParts.shoes.instanceMatrix = sharedBodyMatrix;
+    this.crowdParts.sleeveR.instanceMatrix = this.crowdParts.armR.instanceMatrix;
+    this.crowdParts.sleeveL.instanceMatrix = this.crowdParts.armL.instanceMatrix;
+
+    // 4 Hairstyles & Sun Hats (grouped per style, tracking their seat's head matrix!)
+    for (const hk of ["hairShort", "hairLong", "hairBun", "sunHat"] as CrowdHairKind[]) {
+      const seatIdxs: number[] = [];
+      for (let i = 0; i < this.crowdSeats.length; i++) {
+        if (this.crowdSeats[i].hairKind === hk) seatIdxs.push(i);
+      }
+      if (!seatIdxs.length) continue;
+      const geo = geos.crowd[hk];
+      const im = new THREE.InstancedMesh(
+        geo,
+        new THREE.MeshStandardMaterial({ roughness: hk === "sunHat" ? 0.7 : 0.78, vertexColors: !!geo.attributes.color }),
+        seatIdxs.length
+      );
+      seatIdxs.forEach((si, j) => im.setColorAt(j, rgb(hk === "sunHat" ? this.crowdSeats[si].hat : this.crowdSeats[si].hair)));
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.castShadow = false;
+      im.receiveShadow = true;
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.frustumCulled = false;
+      parent.add(im);
+      this.crowdHairGroups.push({ im, seats: seatIdxs });
+      this.mirrorHidden.push(im);
+      this.gtaoHidden.push(im);
+    }
 
     // 2. Seated Animated Umpire mounted cleanly on the Umpire Chair (X=-7.35, Z=NET, facing +X)
     this.umpireRig = buildCharacterRig(UMPIRE_AVATAR, assets, aniso, false);
@@ -260,19 +333,28 @@ export class CourtLife {
   }
 
   public update(t: number, cheer: number, hop: number, ball: BallState): void {
-    // Throttle crowd matrix uploads: 60Hz during active cheering, 30Hz during gentle idle sway (zero GC!)
-    const minStep = cheer > 0.05 ? 1 / 60 : 1 / 30;
+    // Throttle crowd matrix uploads: 60Hz during active rallies/cheering, 30Hz during idle sway (zero GC!)
+    const minStep = cheer > 0.05 || ball.live ? 1 / 60 : 1 / 30;
     if (this.lastCrowdUpdate < 0 || t - this.lastCrowdUpdate >= minStep) {
+      const stepDt = this.lastCrowdUpdate < 0 ? 0.016 : clamp(t - this.lastCrowdUpdate, 0, 0.1);
       this.lastCrowdUpdate = t;
       const armK = smoothstep(0.2, 0.85, cheer);
-      const bodyIm = this.crowdParts.head;
+      const bodyIm = this.crowdParts.shirt;
+      const headIm = this.crowdParts.head;
       const armRIm = this.crowdParts.armR;
       const armLIm = this.crowdParts.armL;
       const base = this._cm.base;
+      const headM = this._cm.head;
+      const tr = this._cm.t;
       const rot = this._cm.r;
+      const scl = this._cm.s;
       const arm = this._cm.arm;
       const tmp = this._cm.tmp;
       const seats = this.crowdSeats;
+
+      const fx = ball.visible ? ball.x : 0;
+      const fy = ball.visible ? ball.y : 0.6;
+      const fz = ball.visible ? ball.z : NET;
 
       for (let i = 0; i < seats.length; i++) {
         const s = seats[i];
@@ -281,7 +363,29 @@ export class CourtLife {
         base.makeRotationY(s.yaw).setPosition(s.x, s.y + hp, s.z);
         rot.makeRotationZ(sw * 0.03);
         base.multiply(rot);
+        scl.makeScale(s.scale, s.scale, s.scale);
+        base.multiply(scl);
         bodyIm.setMatrixAt(i, base);
+
+        // Heads smoothly follow the ball with natural lag & nod up on lobs
+        const dx = fx - s.x;
+        const dz = fz - s.z;
+        let look = Math.atan2(dx, dz) - s.yaw;
+        look = Math.atan2(Math.sin(look), Math.cos(look));
+        const k = Math.min(1, stepDt * (3.2 + s.seed * 4.0));
+        s.look += (clamp(look, -1.1, 1.1) - s.look) * k;
+        const targetNod = clamp(-Math.atan2(fy - s.y - 0.7, Math.hypot(dx, dz)) * 0.6, -0.35, 0.25) + s.lean;
+        s.nod += (targetNod - s.nod) * k;
+
+        tr.makeTranslation(0, 0.56, 0);
+        headM.multiplyMatrices(base, tr);
+        rot.makeRotationY(s.look);
+        headM.multiply(rot);
+        rot.makeRotationX(s.nod);
+        headM.multiply(rot);
+        tr.makeTranslation(0, -0.56, 0);
+        headM.multiply(tr);
+        headIm.setMatrixAt(i, headM);
 
         const ang = lerp(0.12, 2.25, armK) + sw * (0.08 + 0.18 * cheer);
         arm.makeRotationZ(ang).setPosition(0.16, 0.52, 0);
@@ -292,7 +396,19 @@ export class CourtLife {
         tmp.multiplyMatrices(base, arm);
         armLIm.setMatrixAt(i, tmp);
       }
+
+      // Copy each hair/hat group's instance matrix directly from headIm (zero recomputation!)
+      for (let g = 0; g < this.crowdHairGroups.length; g++) {
+        const grp = this.crowdHairGroups[g];
+        for (let j = 0; j < grp.seats.length; j++) {
+          headIm.getMatrixAt(grp.seats[j], headM);
+          grp.im.setMatrixAt(j, headM);
+        }
+        grp.im.instanceMatrix.needsUpdate = true;
+      }
+
       bodyIm.instanceMatrix.needsUpdate = true;
+      headIm.instanceMatrix.needsUpdate = true;
       armRIm.instanceMatrix.needsUpdate = true;
       armLIm.instanceMatrix.needsUpdate = true;
     }

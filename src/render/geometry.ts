@@ -315,25 +315,66 @@ function buildIslandsGeo(): THREE.BufferGeometry {
 }
 
 function buildCrowdGeos() {
-  const head = buildPrim((b) => b.addSphere(0, 0.68, 0.01, 0.105, 0.115, 0.105, 8, 6, WHITE));
-  const hair = new THREE.SphereGeometry(1, 8, 5, 0, TAU, 0, Math.PI * 0.5);
-  hair.scale(0.112, 0.1, 0.112);
-  hair.rotateX(-0.35);
-  hair.translate(0, 0.70, -0.005);
+  // Head + neck + subtle eyes (local +Z is forward toward the court)
+  const head = buildPrim((b) => {
+    b.addCyl(0, 0.54, 0.0, 0.045, 0.048, 0, 0.09, 8, WHITE);
+    b.addSphere(0, 0.68, 0.01, 0.105, 0.115, 0.105, 10, 8, WHITE);
+    // Subtle dark eyes (vertex-colored darker than skin)
+    const eyeCol: RGB = [0.16, 0.14, 0.14];
+    b.addSphere(-0.038, 0.695, 0.098, 0.014, 0.015, 0.01, 6, 4, eyeCol);
+    b.addSphere(0.038, 0.695, 0.098, 0.014, 0.015, 0.01, 6, 4, eyeCol);
+  });
+
+  // 4 Distinct Hairstyles + Beach Sun Hat
+  const hairShort = new THREE.SphereGeometry(1, 10, 6, 0, TAU, 0, Math.PI * 0.52);
+  hairShort.scale(0.114, 0.104, 0.114);
+  hairShort.rotateX(-0.34);
+  hairShort.translate(0, 0.70, -0.005);
+
+  const hairLong = buildPrim((b) => {
+    b.addSphere(0, 0.71, -0.012, 0.116, 0.108, 0.118, 10, 7, WHITE);
+    b.addBox(0, 0.61, -0.075, 0.108, 0.11, 0.048, WHITE);
+    b.addBox(-0.098, 0.62, -0.01, 0.028, 0.095, 0.065, WHITE);
+    b.addBox(0.098, 0.62, -0.01, 0.028, 0.095, 0.065, WHITE);
+  });
+
+  const hairBun = buildPrim((b) => {
+    b.addSphere(0, 0.705, -0.008, 0.113, 0.102, 0.113, 10, 6, WHITE);
+    b.addSphere(0, 0.815, -0.055, 0.055, 0.052, 0.055, 8, 6, WHITE);
+  });
+
+  const sunHat = buildPrim((b) => {
+    b.addCyl(0, 0.745, 0.005, 0.215, 0.20, 0, 0.018, 14, WHITE);
+    b.addCyl(0, 0.76, 0.005, 0.112, 0.096, 0, 0.088, 12, WHITE);
+    b.addCyl(0, 0.762, 0.005, 0.116, 0.114, 0, 0.024, 12, [0.35, 0.35, 0.38]);
+  });
+
   const shirt = buildPrim((b) => {
     b.addBox(0, 0.34, 0, 0.16, 0.21, 0.10, WHITE);
     b.addSphere(0, 0.53, 0, 0.16, 0.05, 0.10, 8, 4, WHITE);
   });
   const shorts = buildPrim((b) => b.addBox(0, 0.08, 0.05, 0.15, 0.08, 0.13, WHITE));
+  const legs = buildPrim((b) => {
+    b.addCyl(-0.075, -0.14, 0.13, 0.044, 0.038, 0, 0.22, 7, WHITE);
+    b.addCyl(0.075, -0.14, 0.13, 0.044, 0.038, 0, 0.22, 7, WHITE);
+  });
+  const shoes = buildPrim((b) => {
+    b.addBox(-0.075, -0.165, 0.165, 0.048, 0.032, 0.078, WHITE);
+    b.addBox(0.075, -0.165, 0.165, 0.048, 0.032, 0.078, WHITE);
+  });
+
   const armR = buildPrim((b) => {
-    b.addBox(0.05, -0.15, 0.02, 0.045, 0.15, 0.045, WHITE);
-    b.addSphere(0.05, -0.31, 0.02, 0.045, 0.045, 0.045, 6, 4, WHITE);
+    b.addBox(0.05, -0.17, 0.02, 0.042, 0.14, 0.042, WHITE);
+    b.addSphere(0.05, -0.32, 0.02, 0.044, 0.044, 0.044, 6, 4, WHITE);
   });
   const armL = buildPrim((b) => {
-    b.addBox(-0.05, -0.15, 0.02, 0.045, 0.15, 0.045, WHITE);
-    b.addSphere(-0.05, -0.31, 0.02, 0.045, 0.045, 0.045, 6, 4, WHITE);
+    b.addBox(-0.05, -0.17, 0.02, 0.042, 0.14, 0.042, WHITE);
+    b.addSphere(-0.05, -0.32, 0.02, 0.044, 0.044, 0.044, 6, 4, WHITE);
   });
-  return { head, hair, shirt, shorts, armR, armL };
+  const sleeveR = buildPrim((b) => b.addBox(0.05, -0.055, 0.02, 0.052, 0.07, 0.052, WHITE));
+  const sleeveL = buildPrim((b) => b.addBox(-0.05, -0.055, 0.02, 0.052, 0.07, 0.052, WHITE));
+
+  return { head, hairShort, hairLong, hairBun, sunHat, shirt, shorts, legs, shoes, armR, armL, sleeveR, sleeveL };
 }
 
 function buildSeagullWingGeo(): THREE.BufferGeometry {

@@ -10,6 +10,7 @@ export const escHtml = (s: string) =>
 export class HudController {
   private msgTimer = 0;
   private fbTimer = 0;
+  private fb2Timer = 0;
   private speedTimer = 0;
 
   public setBootProgress(pct: number, label: string): void {
@@ -43,6 +44,20 @@ export class HudController {
     el.classList.add("show");
     window.clearTimeout(this.fbTimer);
     this.fbTimer = window.setTimeout(() => el.classList.remove("show"), 1450);
+  }
+
+  public feedback2(label: string, detail?: string, isCrit = false): void {
+    const el = document.getElementById("feedback2");
+    if (!el) return;
+    el.textContent = "";
+    const b = document.createElement("b");
+    b.textContent = label;
+    el.append(b);
+    if (detail) el.append(" · " + detail);
+    el.classList.toggle("crit", !!isCrit);
+    el.classList.add("show");
+    window.clearTimeout(this.fb2Timer);
+    this.fb2Timer = window.setTimeout(() => el.classList.remove("show"), 1450);
   }
 
   public updateTelemetry(game: GameState, mph?: number, isRocket?: boolean): void {
@@ -94,6 +109,29 @@ export class HudController {
     if (visible) $("servePin").style.bottom = `${pct}%`;
   }
 
+  public updateServeMeter2(visible: boolean, pct: number): void {
+    const el = document.getElementById("serveMeter2");
+    if (!el) return;
+    el.hidden = !visible;
+    if (visible) {
+      const pin = document.getElementById("servePin2");
+      if (pin) pin.style.bottom = `${pct}%`;
+    }
+  }
+
+  public updateSplitHud(active: boolean): void {
+    const st = document.getElementById("stage");
+    if (st) st.classList.toggle("duo", active);
+    for (const id of ["duoDivider", "duoTag1", "duoTag2"]) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !active;
+    }
+    if (!active) {
+      document.getElementById("feedback2")?.classList.remove("show");
+      this.updateServeMeter2(false, 0);
+    }
+  }
+
   public updateReplayBanner(visible: boolean, label = "INSTANT REPLAY"): void {
     const el = $("replayBanner");
     el.hidden = !visible;
@@ -125,17 +163,23 @@ export class HudController {
 
     const o = CAST[game.config.oppId] || CAST.reef;
     $("youNameHud").textContent =
-      team0Name || (game.config.discipline === "doubles" ? "You + Partner" : "You");
+      team0Name ||
+      (game.mode === "duo"
+        ? game.config.discipline === "doubles" ? "P1 + Partner" : "P1"
+        : game.config.discipline === "doubles" ? "You + Partner" : "You");
     $("modeTagHud").hidden = game.config.discipline !== "doubles";
     $("oppNameHud").textContent = oppName;
     $("oppTierHud").textContent =
       game.mode === "net"
         ? netBadge
+        : game.mode === "duo"
+        ? "2P LOCAL"
         : game.mode === "endless"
         ? "ENDLESS"
         : game.mode === "tournament"
         ? "CUP"
         : o.tierLabel;
+    this.updateSplitHud(game.mode === "duo" && !inMenu);
 
     for (const i of [0, 1] as const) {
       $("g" + i).textContent = String(game.games[i]);
@@ -217,6 +261,21 @@ export class HudController {
     if (opts?.isSpectator && game.mode === "net" && ph !== "title" && ph !== "matchOver") {
       h.innerHTML = `<strong>Spectating Live.</strong> Press <strong>Tab</strong> to switch camera · <strong>T</strong> chat · <strong>1–4</strong> quick-chat`;
       h.hidden = false;
+      return;
+    }
+
+    if (game.mode === "duo") {
+      let duoTxt = "";
+      if (ph === "serveReady" || ph === "toss") {
+        duoTxt =
+          game.server === 0
+            ? `<strong>P1 Serve:</strong> Space / LMB left half · <strong>WASD</strong> shade · <strong>P2:</strong> Enter / Arrows / Right half`
+            : `<strong>P2 Serve:</strong> Enter / LMB right half · <strong>Arrows</strong> shade · <strong>P1:</strong> Space / WASD / Left half`;
+      } else if (ph === "rally") {
+        duoTxt = `<strong>P1:</strong> Space Drive · X Slice · C Lob · WASD &nbsp;|&nbsp; <strong>P2:</strong> Enter Drive · / Slice · . Lob · Arrows (or Gamepad)`;
+      }
+      h.innerHTML = duoTxt;
+      h.hidden = !duoTxt;
       return;
     }
 

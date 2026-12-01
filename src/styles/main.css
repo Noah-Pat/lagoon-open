@@ -684,6 +684,8 @@ h2 { font-family: var(--display); font-weight: 400; font-size: 24px; margin: 0; 
   gap: 9px;
   transition: transform 0.1s, box-shadow 0.1s, filter 0.14s;
 }
+.cta-split { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; }
+.cta-split .play { font-size: 20px; padding: 11px 14px; border-radius: 14px; }
 .play.hero-cta { width: 100%; font-size: 24px; padding: 12px 20px; border-radius: 15px; }
 .play:hover { filter: brightness(1.07); transform: translateY(-1px); }
 .play:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--coral-dk); }
@@ -1456,6 +1458,69 @@ body.is-spectating .chat-hud {
   background: rgba(0, 0, 0, 0.24);
   border: 1px solid rgba(103, 232, 240, 0.22);
 }
+
+/* Local Split-Screen 2P Layout */
+#feedback2 {
+  position: absolute;
+  bottom: 92px;
+  left: 75%;
+  transform: translate(-50%, 6px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 16;
+  transition: opacity 0.16s, transform 0.16s;
+  white-space: nowrap;
+}
+#feedback2 b { color: var(--cyan); }
+#feedback2.crit b { color: var(--sun); }
+#feedback2.show { opacity: 1; transform: translate(-50%, 0); }
+#serveMeter2 {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 10px 8px;
+  border-radius: 999px;
+  z-index: 16;
+  pointer-events: none;
+}
+#serveMeter2 .track { position: relative; width: 10px; height: 150px; border-radius: 999px; background: rgba(255, 250, 240, 0.12); overflow: hidden; }
+#serveMeter2 .sweet { position: absolute; left: 0; right: 0; top: 14%; height: 18%; background: linear-gradient(180deg, rgba(255, 210, 63, 0.85), rgba(255, 107, 74, 0.85)); }
+#serveMeter2 .pin { position: absolute; left: -3px; right: -3px; height: 6px; border-radius: 999px; background: #fff; box-shadow: 0 0 10px rgba(255, 255, 255, 0.85); bottom: 0%; }
+#duoDivider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 3px;
+  margin-left: -1.5px;
+  background: linear-gradient(180deg, rgba(9, 31, 40, 0.92), rgba(103, 232, 240, 0.35), rgba(9, 31, 40, 0.92));
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 8;
+}
+.duo-tag {
+  position: absolute;
+  top: calc(62px + env(safe-area-inset-top, 0px));
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-family: var(--display);
+  font-size: 17px;
+  letter-spacing: 0.05em;
+  pointer-events: none;
+  z-index: 14;
+}
+#duoTag1 { left: calc(50% - 62px); }
+#duoTag1 span { color: var(--coral); }
+#duoTag2 { left: calc(50% + 14px); }
+#duoTag2 span { color: var(--cyan); }
+#stage.duo #feedback { left: 25%; }
+#stage.duo #serveMeter { right: calc(50% + 18px); }
+#stage.duo #chargeMeter { left: 25%; }
 
 /* Responsive Breakpoints */
 @media (max-width: 1520px) {

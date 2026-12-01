@@ -214,7 +214,10 @@ export class MenuController {
               <button type="button" data-fmt="3games" aria-pressed="${cfg.format === "3games"}">First to 3</button>
               <button type="button" data-fmt="6games" aria-pressed="${cfg.format === "6games"}">6-Game Set</button>
             </div>
-            <button class="play hero-cta" id="playBtn" type="button">${ICO.play}<span>Play Match</span></button>
+            <div class="cta-split">
+              <button class="play" id="playBtn" type="button">${ICO.play}<span>Play Match</span></button>
+              <button class="play alt" id="duoBtn" type="button" title="Local 2-Player Split Screen">2P Split</button>
+            </div>
           </div>
 
           <div class="sec-lbl"><span>Game Modes</span></div>
@@ -301,6 +304,7 @@ export class MenuController {
     });
 
     $("playBtn").onclick = () => { this.closeOverlay(); this.engine.startMatch(undefined, "match"); };
+    $("duoBtn").onclick = () => { this.closeOverlay(); this.engine.startDuo(); };
     $("cupBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.engine.startTournament(cfg.discipline, cfg.format); };
     $("trainBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showTrainingMenu(); };
     $("endlessBtn").onclick = () => { this.closeOverlay(); this.engine.startEndless(cfg.discipline); };
@@ -694,6 +698,7 @@ export class MenuController {
       this.engine.game.paused = false;
       this.closeOverlay();
       if (this.engine.game.mode === "training") this.engine.startTraining(this.engine.training.drill);
+      else if (this.engine.game.mode === "duo") this.engine.startDuo();
       else this.engine.startMatch(undefined, this.engine.game.mode);
     };
     $("pauseSetBtn").onclick = () => { this.engine.sfx.ui(); this.showSettings(true); };
@@ -702,6 +707,7 @@ export class MenuController {
 
   public showEnd(): void {
     if (this.engine.game.mode === "net") { this.showNetEnd(); return; }
+    if (this.engine.game.mode === "duo") { this.showDuoEnd(); return; }
     const g = this.engine.game;
     const c = this.engine.career;
     const w = g.winner;
@@ -799,6 +805,32 @@ export class MenuController {
     `);
     $("endAgain").onclick = () => { this.closeOverlay(); this.engine.startEndless(this.engine.game.config.discipline); };
     $("endHome").onclick = () => this.showTitle();
+  }
+
+  public showDuoEnd(): void {
+    const g = this.engine.game;
+    const w = g.winner;
+    const who = w === 0 ? "P1" : "P2";
+    this.openCard(`
+      <div class="eyebrow">Split Screen 2P · ${VENUES[g.config.venue].name}</div>
+      <div class="final-row">
+        <h1>${who} Wins!</h1>
+        <div class="final">${g.games[0]}–${g.games[1]}</div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-box"><div class="sv">${g.stats.fastestServe || "—"}</div><div class="sl">Top MPH</div></div>
+        <div class="stat-box"><div class="sv">${g.stats.aces}</div><div class="sl">Aces</div></div>
+        <div class="stat-box"><div class="sv">${g.stats.winners}</div><div class="sl">Winners</div></div>
+        <div class="stat-box"><div class="sv">${g.stats.longestRally}</div><div class="sl">Max Rally</div></div>
+      </div>
+      <p class="lede">${w === 0 ? "P1 takes the pier from the near court." : "P2 takes the pier from the far court."}</p>
+      <div class="row">
+        <button class="play" id="duoRematchBtn" type="button">${ICO.play}<span>Rematch</span></button>
+        <button class="play ghost" id="duoHomeBtn" type="button">Main Menu</button>
+      </div>
+    `);
+    $("duoRematchBtn").onclick = () => { this.closeOverlay(); this.engine.startDuo(); };
+    $("duoHomeBtn").onclick = () => { this.engine.sfx.ui(); this.showTitle(); };
   }
 
   private async copyText(text: string, btn: HTMLButtonElement, defaultLabel: string): Promise<void> {

@@ -4,3 +4,5 @@ node_modules/
 dist/
 .blender_tmp/
 tools/blender/previews/
+*.blend1
+__pycache__/

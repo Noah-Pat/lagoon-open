@@ -140,6 +140,8 @@ async function boot() {
     onQuickChat: (slot) => { chat.sendQuick(slot); },
     isSpectator: () => net.isSpectator && engine.game.mode === "net",
     onSpectatorCycleCam: () => { sfx.ui(); net.cycleSpectatorCamera(); },
+    isDuo: () => engine.game.mode === "duo" && engine.game.phase !== "title",
+    onP2Swing: (pwr, intent) => engine.duoP2Swing(pwr, intent),
     getViewportSize: () => [renderer.W, renderer.H],
     getHandedness: () => career.avatar.handedness,
   });
@@ -148,20 +150,23 @@ async function boot() {
     showMsg: (big, small, ms) => hud.showMsg(big, small, ms),
     feedback: (label, detail, isCrit) => {
       if (engine.netCtx === "remote") {
-        net.pushEvent({ k: "fb", a: [label, detail || "", !!isCrit], slot: engine.netActorSlot, seq: engine.netActorSeq });
+        if (engine.game.mode === "duo") hud.feedback2(label, detail, isCrit);
+        else net.pushEvent({ k: "fb", a: [label, detail || "", !!isCrit], slot: engine.netActorSlot, seq: engine.netActorSeq });
       } else {
         hud.feedback(label, detail, isCrit);
       }
     },
+    feedback2: (label, detail, isCrit) => hud.feedback2(label, detail, isCrit),
     updateHud: () => syncScoreHud(),
     updateTrainHud: () => hud.updateTrainHud(engine.training, career, engine.game.mode === "training"),
     updateTelemetry: (mph, isRocket) => {
       if (mph && mph > 20 && net.isHostLive() && !engine.netPredictMode) {
         net.pushEvent({ k: "tel", a: [mph, !!isRocket], seq: engine.netActorSeq });
       }
-      if (engine.netCtx !== "remote") hud.updateTelemetry(engine.game, mph, isRocket);
+      if (engine.netCtx !== "remote" || engine.game.mode === "duo") hud.updateTelemetry(engine.game, mph, isRocket);
     },
     updateServeMeter: (v, p) => hud.updateServeMeter(v, p),
+    updateServeMeter2: (v, p) => hud.updateServeMeter2(v, p),
     setHint: () => {
       if (engine.netCtx === "remote") return;
       syncHint();

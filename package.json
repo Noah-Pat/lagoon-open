@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "test": "vitest run",
-    "lan": "python3 lagoon-server.py"
+    "lan": "node lagoon-server.mjs",
+    "lan:py": "python3 lagoon-server.py"
   },
   "dependencies": {
     "@fontsource/inter": "^5.1.1",
