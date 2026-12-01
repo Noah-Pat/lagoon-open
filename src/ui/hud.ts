@@ -70,9 +70,13 @@ export class HudController {
     if (!el) return;
     if (ms == null) {
       el.hidden = true;
+      el.classList.remove("good", "warn", "bad");
     } else {
       el.hidden = false;
       $("pingVal").textContent = String(ms);
+      el.classList.toggle("good", ms < 60);
+      el.classList.toggle("warn", ms >= 60 && ms <= 140);
+      el.classList.toggle("bad", ms > 140);
     }
   }
 

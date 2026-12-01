@@ -102,6 +102,7 @@ class Client:
         self.cid = cid
         self.alive = True
         self._cond = threading.Condition()
+        self._urgent = collections.deque()
         self._reliable = collections.deque()
         self._latest_snap = None
         self._writer = threading.Thread(target=self._write_loop, daemon=True)
@@ -118,7 +119,7 @@ class Client:
             hdr = struct.pack("!BBQ", 0x80 | opcode, 127, n)
         return hdr + data
 
-    def send(self, opcode, data, coalescable=False):
+    def send(self, opcode, data, coalescable=False, priority=False):
         if not self.alive:
             return
         pkt = self._frame(opcode, data)
@@ -128,8 +129,12 @@ class Client:
             if coalescable:
                 # Overwrite any unsent pure state snapshot so Wi-Fi hiccups never cause bufferbloat!
                 self._latest_snap = pkt
+            elif priority:
+                if len(self._urgent) > 64:
+                    self._urgent.popleft()
+                self._urgent.append(pkt)
             else:
-                if len(self._reliable) > 128:
+                if len(self._reliable) > 48:
                     self._reliable.popleft()
                 self._reliable.append(pkt)
             self._cond.notify()
@@ -146,12 +151,14 @@ class Client:
     def _write_loop(self):
         while True:
             with self._cond:
-                while self.alive and not self._reliable and self._latest_snap is None:
+                while self.alive and not self._urgent and not self._reliable and self._latest_snap is None:
                     self._cond.wait(timeout=1.0)
                 if not self.alive:
                     return
-                # Reliable control/event/ping packets always preempt coalescable state snapshots
-                if self._reliable:
+                # Priority packets (swings, pings, discrete events) always preempt reliable & coalescable snapshots
+                if self._urgent:
+                    pkt = self._urgent.popleft()
+                elif self._reliable:
                     pkt = self._reliable.popleft()
                 else:
                     pkt = self._latest_snap
@@ -221,11 +228,19 @@ def broadcast_sys():
 
 def is_coalescable_snapshot(opcode, data):
     # Pure periodic state snapshot without embedded events/phase-critical flags
-    return opcode == 1 and b'"t":"s"' in data[:48] and b'"ev":[' not in data
+    return opcode == 1 and b'"t":"s"' in data[:32] and b'"ev":[' not in data and b'"urg":1' not in data
+
+
+def is_priority_packet(opcode, data):
+    if opcode != 1:
+        return False
+    head = data[:32]
+    return b'"t":"ping"' in head or b'"t":"pong"' in head or b'"t":"sw"' in head or b'"t":"ev"' in head
 
 
 def relay(sender, opcode, data):
     coalescable = is_coalescable_snapshot(opcode, data)
+    priority = (not coalescable) and is_priority_packet(opcode, data)
     target_id = None
     out_data = data
     if opcode == 1:
@@ -245,7 +260,7 @@ def relay(sender, opcode, data):
             continue
         if target_id and c.cid != target_id:
             continue
-        c.send(opcode, out_data, coalescable=coalescable)
+        c.send(opcode, out_data, coalescable=coalescable, priority=priority)
 
 
 def read_ws_messages(client, reader, on_message):
@@ -460,7 +475,7 @@ def handle(sock, addr):
                 hdrs[k.strip().lower()] = v.strip()
         if hdrs.get("upgrade", "").lower() == "websocket" and "sec-websocket-key" in hdrs:
             try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32768)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8192)
             except OSError:
                 pass
             parsed_url = urllib.parse.urlsplit(path)

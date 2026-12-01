@@ -149,6 +149,9 @@ export class MultiplayerController {
   private sentNz = 9;
   private lastNudgeT = 0;
   private lastPingT = 0;
+  private pingSeq = 0;
+  private lastPongId = 0;
+  private peerLastPongId = new Map<string, number>();
   private pingSmooth: number | null = null;
   private lastSentPhase = "";
   private lastMarksSig = "";
@@ -602,6 +605,7 @@ export class MultiplayerController {
     if (!peer) return;
     this.peers.delete(peerId);
     this.peerPings.delete(peerId);
+    this.peerLastPongId.delete(peerId);
 
     if (this.role === "host") {
       if (peer.slot !== null) {
@@ -639,6 +643,9 @@ export class MultiplayerController {
     this.hostId = "";
     this.peers.clear();
     this.peerPings.clear();
+    this.peerLastPongId.clear();
+    this.pingSeq = 0;
+    this.lastPongId = 0;
     this.seats = [
       { kind: "human", peerId: null, botRivalId: DEFAULT_BOT_RIVALS[0] },
       { kind: "bot", peerId: null, botRivalId: DEFAULT_BOT_RIVALS[1] },
@@ -782,29 +789,50 @@ export class MultiplayerController {
       }
 
       case "ping": {
-        this.transport?.sendTo(fromPeerId, { t: "pong", ts: m.ts }, "reliable");
+        this.transport?.sendTo(fromPeerId, { t: "pong", ts: m.ts, id: m.id }, "reliable");
         break;
       }
 
       case "pong": {
         if (typeof m.ts === "number") {
+          const pid = typeof m.id === "number" ? m.id : 0;
           const rtt = Math.max(1, performance.now() - m.ts);
           if (this.role === "host") {
+            const lastId = this.peerLastPongId.get(fromPeerId) || 0;
+            if (pid > 0 && pid < lastId) break;
+            if (pid > 0) this.peerLastPongId.set(fromPeerId, pid);
             const prev = this.peerPings.get(fromPeerId);
-            const smooth = prev === undefined ? rtt : prev * 0.65 + rtt * 0.35;
+            // Ignore extreme tab-sleep outliers once a baseline exists; recover quickly when latency drops!
+            if (prev !== undefined && rtt > 4000) break;
+            const smooth =
+              prev === undefined ? rtt : rtt < prev ? prev * 0.35 + rtt * 0.65 : prev * 0.6 + rtt * 0.4;
             this.peerPings.set(fromPeerId, Math.round(smooth));
             const p = this.peers.get(fromPeerId);
             if (p) p.pingMs = Math.round(smooth);
-            // Display average or highest active player ping on host HUD
             let maxPing = 0;
             for (const v of this.peerPings.values()) if (v > maxPing) maxPing = v;
             this.pingMs = maxPing || null;
             this.ui.updatePing(this.pingMs);
           } else {
-            this.pingSmooth = this.pingSmooth === null ? rtt : this.pingSmooth * 0.65 + rtt * 0.35;
+            if (pid > 0 && pid < this.lastPongId) break;
+            if (pid > 0) this.lastPongId = pid;
+            if (this.pingSmooth !== null && rtt > 4000) break;
+            this.pingSmooth =
+              this.pingSmooth === null
+                ? rtt
+                : rtt < this.pingSmooth
+                ? this.pingSmooth * 0.35 + rtt * 0.65
+                : this.pingSmooth * 0.6 + rtt * 0.4;
             this.pingMs = Math.round(this.pingSmooth);
             this.ui.updatePing(this.pingMs);
           }
+        }
+        break;
+      }
+
+      case "ev": {
+        if (this.role === "guest" && Array.isArray(m.ev)) {
+          for (const e of m.ev as NetEvent[]) this.applyEvent(e);
         }
         break;
       }
@@ -1114,7 +1142,7 @@ export class MultiplayerController {
     ];
   }
 
-  private buildSnapshotPayload(includeEvents: boolean): Record<string, unknown> {
+  private buildSnapshotPayload(): Record<string, unknown> {
     const g = this.engine.game;
     const b = this.engine.ball;
     const activePlayers = g.config.discipline === "doubles" ? this.engine.players : this.engine.players.slice(0, 2);
@@ -1152,51 +1180,62 @@ export class MultiplayerController {
       this.engine.marks.length === 0
         ? ""
         : this.engine.marks.map((m) => `${r2(m.x)},${r2(m.z)},${m.out ? 1 : 0}`).join(";");
-    if (mkSig !== this.lastMarksSig || includeEvents) {
+    if (mkSig !== this.lastMarksSig) {
       this.lastMarksSig = mkSig;
       payload.mk = this.engine.marks.map((m) => [r2(m.x), r2(m.z), m.out ? 1 : 0, r2(m.age)]);
-    }
-    if (includeEvents && this.evq.length > 0) {
-      payload.ev = this.evq.splice(0);
     }
     return payload;
   }
 
   private sendImmediateSnapshotTo(peerId: string): void {
     if (!this.transport) return;
-    const payload = this.buildSnapshotPayload(false);
+    const payload = this.buildSnapshotPayload();
+    payload.urg = 1;
     this.transport.sendTo(peerId, payload, "reliable");
   }
 
   public hostSendSnapshot(): void {
     const nowMs = performance.now();
-    if (this.connected && this.transport && this.hasAnyPeer && nowMs - this.lastPingT > 1500) {
+    if (this.connected && this.transport && this.hasAnyPeer && nowMs - this.lastPingT > 1000) {
       this.lastPingT = nowMs;
-      this.transport.broadcast({ t: "ping", ts: nowMs }, "reliable");
+      this.transport.broadcast({ t: "ping", ts: nowMs, id: ++this.pingSeq }, "reliable");
     }
     if (!this.isHostLive() || !this.transport) return;
 
     const g = this.engine.game;
     const hasEvents = this.evq.length > 0;
     const phaseChanged = g.phase !== this.lastSentPhase;
-    const urgent = hasEvents || phaseChanged;
 
-    // 30Hz UDP snapshots during live rallies (WebRTC unreliable channel), 10Hz when idle!
+    // 30Hz UDP snapshots during live rallies (WebRTC unreliable channel), 25Hz on LAN, 10Hz when idle
     const livePhase = g.phase === "rally" || g.phase === "toss" || g.phase === "cpuServe";
     const interval = livePhase ? (this.mode === "online" ? 1 / 30 : 0.04) : 0.1;
-    if (!urgent && g.now - this.lastSend < interval && g.now >= this.lastSend) return;
+    const sendSnap = phaseChanged || hasEvents || g.now - this.lastSend >= interval || g.now < this.lastSend;
 
-    this.lastSend = g.now;
-    this.lastSentPhase = g.phase;
+    if (sendSnap) {
+      this.lastSend = g.now;
+      this.lastSentPhase = g.phase;
 
-    const payload = this.buildSnapshotPayload(hasEvents);
-    const delivery = urgent ? "reliable" : "unreliable";
+      const payload = this.buildSnapshotPayload();
+      if (phaseChanged) payload.urg = 1;
+      const delivery = phaseChanged ? "reliable" : "unreliable";
 
-    // Per-peer backpressure guard for non-urgent snapshots
-    for (const peer of this.peers.values()) {
-      if (peer.id === this.myPeerId) continue;
-      if (!urgent && this.transport.getBufferedAmount(peer.id) > 8192) continue;
-      this.transport.sendTo(peer.id, payload, delivery);
+      if (this.mode === "lan") {
+        if (phaseChanged || this.transport.getBufferedAmount("") <= 8192) {
+          this.transport.broadcast(payload, delivery);
+        }
+      } else {
+        for (const peer of this.peers.values()) {
+          if (peer.id === this.myPeerId) continue;
+          if (!phaseChanged && this.transport.getBufferedAmount(peer.id) > 8192) continue;
+          this.transport.sendTo(peer.id, payload, delivery);
+        }
+      }
+    }
+
+    // Flush discrete audio/VFX/score events AFTER the snapshot in a tiny dedicated reliable packet
+    // so rollback reconciliation runs first AND periodic state snapshots always coalesce cleanly!
+    if (hasEvents) {
+      this.transport.broadcast({ t: "ev", ev: this.evq.splice(0) }, "reliable");
     }
   }
 
@@ -1563,9 +1602,9 @@ export class MultiplayerController {
       }
     }
 
-    if (this.connected && this.transport && this.hostId && now - this.lastPingT > 1500) {
+    if (this.connected && this.transport && this.hostId && now - this.lastPingT > 1000) {
       this.lastPingT = now;
-      this.transport.sendTo(this.hostId, { t: "ping", ts: now }, "reliable");
+      this.transport.sendTo(this.hostId, { t: "ping", ts: now, id: ++this.pingSeq }, "reliable");
     }
 
     // Velocity-blended smooth player interpolation on guests & spectators

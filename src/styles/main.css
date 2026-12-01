@@ -221,6 +221,10 @@ button:focus-visible, input:focus-visible {
 #lobBadge { border-color: rgba(103, 232, 240, 0.55); color: var(--cyan); }
 #pingPill { display: inline-flex; border-color: rgba(92, 242, 154, 0.38); color: var(--ok); }
 #pingPill .v { color: var(--ok); }
+#pingPill.warn { border-color: rgba(255, 210, 63, 0.52); color: var(--sun); }
+#pingPill.warn .v { color: var(--sun); }
+#pingPill.bad { border-color: rgba(255, 107, 74, 0.58); color: #ff8c75; }
+#pingPill.bad .v { color: #ff8c75; }
 
 /* =========================================================================
    UNIFIED TOP-RIGHT RESORT GLASS DOCK

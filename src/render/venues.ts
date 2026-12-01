@@ -583,7 +583,6 @@ export class VenueManager {
     this.courtMat.map = tex.map;
     this.courtMat.roughnessMap = tex.rough;
     this.courtMat.normalMap = tex.normal;
-    this.courtMat.needsUpdate = true;
 
     let dMat = this.deckMats[venueId];
     if (!dMat) {

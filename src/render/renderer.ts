@@ -12,6 +12,7 @@ import {
   LANTERN_XZ,
   lerp,
   NET,
+  PRESETS,
   QUALITY_TIERS,
   TOSS_VY,
   G,
@@ -25,6 +26,7 @@ import type {
   PlayerSlot,
   PlayerState,
   RGB,
+  SkyId,
   SkyPreset,
   SpectatorCamMode,
   TrainingState,
@@ -319,7 +321,8 @@ export class GameRenderer {
   private ballLight: THREE.PointLight;
   private sky: THREE.Mesh;
   private envScene: THREE.Scene;
-  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envCache = new Map<SkyId, THREE.WebGLRenderTarget>();
+  private sceneFog: THREE.Fog;
   private skyUniforms: Record<string, { value: unknown }>;
   private water: THREE.Mesh | null = null;
   private waterIsPlanar = false;
@@ -369,7 +372,8 @@ export class GameRenderer {
     this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0x8899aa, 80, 240);
+    this.sceneFog = new THREE.Fog(0x8899aa, 80, 240);
+    this.scene.fog = this.sceneFog;
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.25, 900);
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
 
@@ -603,6 +607,10 @@ export class GameRenderer {
     this.composer.addPass(this.gradePass);
 
     this.resize();
+    // Pre-bake all 4 static sky PMREM IBL cubemaps once at startup so sky switching is 0ms!
+    for (const id of ["golden", "noon", "twilight", "night"] as SkyId[]) {
+      this.getOrBakeSkyEnv(PRESETS[id]);
+    }
   }
 
   public getPerfStats() {
@@ -737,8 +745,29 @@ export class GameRenderer {
     }
   }
 
-  public applyPreset(pr: SkyPreset): void {
+  private setSkyUniforms(pr: SkyPreset): void {
     this._sunDir.set(pr.sunDir[0], pr.sunDir[1], pr.sunDir[2]).normalize();
+    (this.skyUniforms.uSunDir.value as THREE.Vector3).copy(this._sunDir);
+    (this.skyUniforms.uSunCol.value as THREE.Vector3).set(pr.sunCol[0], pr.sunCol[1], pr.sunCol[2]);
+    (this.skyUniforms.uZenithCol.value as THREE.Vector3).set(pr.zenith[0], pr.zenith[1], pr.zenith[2]);
+    (this.skyUniforms.uHorizonCol.value as THREE.Vector3).set(pr.horizon[0], pr.horizon[1], pr.horizon[2]);
+    this.skyUniforms.uCloudCover.value = pr.cloud;
+    this.skyUniforms.uStars.value = pr.id === "night" ? 1.0 : pr.id === "twilight" ? 0.35 : 0.0;
+  }
+
+  private getOrBakeSkyEnv(pr: SkyPreset): THREE.WebGLRenderTarget {
+    const cached = this.envCache.get(pr.id);
+    if (cached) return cached;
+    this.setSkyUniforms(pr);
+    this.skyUniforms.uTime.value = 0;
+    const rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
+    this.envCache.set(pr.id, rt);
+    return rt;
+  }
+
+  public applyPreset(pr: SkyPreset): void {
+    const envRT = this.getOrBakeSkyEnv(pr);
+    this.setSkyUniforms(pr);
     this.sun.position.copy(this.sunTarget.position).addScaledVector(this._sunDir, 55);
     this.sun.color.setRGB(pr.sunCol[0], pr.sunCol[1], pr.sunCol[2]);
     this.sun.intensity = TUNE.sun;
@@ -746,34 +775,25 @@ export class GameRenderer {
     this.hemi.groundColor.setRGB(pr.ground[0], pr.ground[1], pr.ground[2]);
     this.hemi.intensity = TUNE.hemi;
 
-    this.scene.fog = new THREE.Fog(
-      new THREE.Color().setRGB(
-        pr.horizon[0] * 0.85 + pr.zenith[0] * 0.15,
-        pr.horizon[1] * 0.85 + pr.zenith[1] * 0.15,
-        pr.horizon[2] * 0.85 + pr.zenith[2] * 0.15
-      ),
-      pr.fogNear,
-      pr.fogFar * 1.25
+    this.sceneFog.color.setRGB(
+      pr.horizon[0] * 0.85 + pr.zenith[0] * 0.15,
+      pr.horizon[1] * 0.85 + pr.zenith[1] * 0.15,
+      pr.horizon[2] * 0.85 + pr.zenith[2] * 0.15
     );
+    this.sceneFog.near = pr.fogNear;
+    this.sceneFog.far = pr.fogFar * 1.25;
 
-    (this.skyUniforms.uSunDir.value as THREE.Vector3).copy(this._sunDir);
-    (this.skyUniforms.uSunCol.value as THREE.Vector3).set(pr.sunCol[0], pr.sunCol[1], pr.sunCol[2]);
-    (this.skyUniforms.uZenithCol.value as THREE.Vector3).set(pr.zenith[0], pr.zenith[1], pr.zenith[2]);
-    (this.skyUniforms.uHorizonCol.value as THREE.Vector3).set(pr.horizon[0], pr.horizon[1], pr.horizon[2]);
-    this.skyUniforms.uCloudCover.value = pr.cloud;
-    this.skyUniforms.uStars.value = pr.id === "night" ? 1.0 : pr.id === "twilight" ? 0.35 : 0.0;
-
+    // Keep all PointLights permanently visible so NUM_POINT_LIGHTS stays constant (9) across all
+    // sky presets — eliminates synchronous Three.js PBR shader recompilation spikes on sky changes!
     this.lanternLights.forEach((pl, i) => {
       const c = pr.pointCol[i];
       const mx = Math.max(c[0], c[1], c[2], 1e-4);
       pl.color.setRGB(c[0] / mx, c[1] / mx, c[2] / mx);
       pl.intensity = i < pr.pointCount ? mx * TUNE.lantern : 0;
       pl.distance = pr.pointDist;
-      pl.visible = pl.intensity > 0.001;
     });
     for (const fl of this.floodLights) {
       fl.intensity = pr.floodIntensity * 35;
-      fl.visible = fl.intensity > 0.001;
     }
 
     this.venues.applyPresetGlow(pr);
@@ -789,13 +809,8 @@ export class GameRenderer {
     gu.uSunCol.value.set(pr.sunCol[0] / smx, pr.sunCol[1] / smx, pr.sunCol[2] / smx);
     this.applyWaterPreset(pr);
 
-    // PMREM Sky IBL
-    this.skyUniforms.uTime.value = 0;
-    const prevEnv = this.envRT;
-    this.envRT = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
-    this.scene.environment = this.envRT.texture;
+    this.scene.environment = envRT.texture;
     this.scene.environmentIntensity = TUNE.env;
-    if (prevEnv) prevEnv.dispose();
     this.appliedPreset = pr;
   }
 
