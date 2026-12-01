@@ -60,6 +60,25 @@ Gamepads: **A** drive · **B** slice · **X / Y** lob · left stick or D-pad nud
 - **Edit by hand:** open `models/lagoon-models.blend` in Blender, change the models (keep their object names), save, then run `Build-Models.bat --from-blend`
 - Running the script without `--from-blend` rebuilds every model from code and overwrites the `.blend`
 
+## Deployment
+
+Two copies of the game run on the home server (Proxmox container `lagoon`, CT 102 on elitedesk), each following a branch:
+
+| Branch | URL | Purpose |
+| --- | --- | --- |
+| `main` | `http://192.168.50.158:8765` | Stable version |
+| `dev` | `http://192.168.50.158:8766` | Testing changes before they go to `main` |
+
+Pushing to either branch deploys it automatically:
+
+1. GitHub Actions (`.github/workflows/ci.yml`) starts the server and checks that the pages and the WebSocket relay respond.
+2. The container checks GitHub every 15 seconds. Once CI passes on the new commit, it updates that branch's copy and restarts its server. A commit that fails CI is not deployed.
+3. If the server does not answer after the restart, the previous commit is put back.
+
+Usual flow: push to `dev`, try it on port 8766, then merge `dev` into `main`.
+
+On the server: `lagoon-deploy status` shows what each branch is running, and `journalctl -u lagoon-deploy -f` follows the deploy log.
+
 ## Files
 
 | File | Purpose |
