@@ -392,7 +392,10 @@ function handleSignalUpgrade(req, socket, key, code, wantHost) {
 // =========================================================================
 function resolveDistFile(rawUrl) {
   const clean = decodeURIComponent((rawUrl || "/").split("?")[0]);
-  const rel = clean === "" || clean === "/" || clean === "/index.html" ? "index.html" : clean.replace(/^\/+/, "");
+  const rel =
+    clean === "" || clean === "/" || clean === "/index.html" || clean === "/models" || clean === "/models/"
+      ? "index.html"
+      : clean.replace(/^\/+/, "");
   const distReal = fs.existsSync(DIST) ? fs.realpathSync(DIST) : path.resolve(DIST);
   const full = path.resolve(distReal, rel);
   if (full !== distReal && !full.startsWith(distReal + path.sep)) return null;

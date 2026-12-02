@@ -1,30 +1,27 @@
 # Lagoon Open
 
-Motion-controlled 3D arcade tennis across three tropical lagoon venues, powered by **TypeScript, Vite, Three.js**, and **Blender 5.3 hero 3D models** (`.glb`) — built to run 100% offline.
+Motion-controlled 3D arcade tennis across five distinct court environments, powered by **TypeScript, Vite, Three.js**, and **Blender 5.3 hero 3D models** (`.glb`) — built to run 100% offline or online via WebRTC.
 
 ## Highlights
 
-- **3 Distinct Tropical Venues with Real Surface Physics:**
+- **5 Selectable Court Environments with Surface Physics:**
   - **Lagoon Pier (Hard):** Balanced bounce and pace on a timber pier over reflective lagoon water.
   - **Coral Cove (Clay):** Higher topspin kick, slower court pace, terracotta dust puffs, sliding footwork, and Mediterranean stone archways.
   - **Emerald Terrace (Grass):** Fast, low-skidding slices on striped lawn turf with a coastal clubhouse pavilion.
+  - **Classic Lawn (Grass Stadium):** Grand Slam grass stadium with worn baselines, open steel-truss roof, two-tier stands, wooden Players' Box, umpire/line judges/ball kids, live overhead & corner scoreboards, live serve-speed board, real-time clock, and Lagoon Open crests.
+  - **City Rooftop (Hard):** Downtown podium-roof hard court with stone paving, glass railings, lavender planters, pergola lounge, adjacent glass tower, street trees below, distant river & suspension bridge, and a dusk-lit skyline.
 - **4 Lighting Presets:** Resort Noon, Golden Hour, Twilight, and **Night Floodlights** with starlit skies and stadium light towers.
 - **Wii-Style Pure Auto-Run Gameplay:**
   - Classic toss-and-hit **130+ MPH Rocket Serves**, early/late timing placement, topspin drives, slices, lobs, volleys, smashes, **drop shots**, **visual power charge meter**, and **automatic desperation dive saves**.
-  - Grounded contact ball drop-shadows, overhead smash star cues, and real pier edge drop-offs with lagoon **water splashes**.
-- **6 Core Rivals + Secret Boss Captain Sol:** Distinct AI playstyles, visible wind-up telegraphs, and rally-pressure fatigue.
+  - Grounded contact ball drop-shadows, overhead smash star cues, and real edge drop-offs with lagoon water splashes on coastal courts.
 - **Game Modes & Progression:**
   - **Singles (1v1) & Doubles (2v2)** — Classic Wii Sports Dual-Control by default + optional AI Partner toggle.
-  - **Selectable Match Formats:** 1-Game Sprint, First to 3 Games, and Full 6-Game Set with 7-point Tiebreak.
-  - **Lagoon Cup Tournament:** 3-round knockout bracket with 3D trophy ceremony.
-  - **King of the Pier:** Endless 1-game sudden-death challenger streak with escalating pace.
-  - **3 Training Drills:** Target Rings (60s), Rally Endurance, and Serve & Return Blitz with Bronze/Silver/Gold medals.
-  - **Live 3D Avatar & Racket Customizer:** Customize skin, hair, hats, kit, jersey number, left/right handedness, and unlockable Blender rackets & swing trails.
-- **Living Court, Broadcast & Audio:**
-  - Seated head-tracking umpire, animated ball kids, cheering instanced crowd, live 3D LED courtside scoreboard, skippable slow-mo **Instant Replays**, and close-line **Hawk-Eye** zooms.
-  - Procedural Wii Resort–style tropical Web Audio soundtrack, Web Speech API umpire callouts, surface/splash acoustics, and independent Master / Music / SFX / Voice sliders.
-- **Controllers:** Mouse (LMB tap/hold charge + RMB slice + opt-in hover-flick), Keyboard, Touch, **Gamepad API** (Xbox / PlayStation / Switch Pro with rumble), and **WebHID Wii Remote** (handedness, calibration G-meter, optional MotionPlus gyro).
-- **Upgraded LAN Multiplayer:** Host-authoritative WebSocket relay with synced venue/format/Singles-or-Doubles lobby settings, synced custom avatars & rackets, live ping (ms), and post-match stats & rematch.
+  - **Local Split-Screen (2P):** Two players on one computer with dual side-by-side cameras, P1 on the left (near court) and P2 on the right (far court).
+  - **Online WebRTC & LAN Multiplayer:** Direct peer-to-peer WebRTC (with 4-letter room codes, 60 Hz rollback prediction, up to 4 players in Doubles + 6 live Spectators with 5 camera angles & live chat) plus zero-setup LAN WebSocket play.
+  - **6 Core Rivals + Secret Boss Captain Sol**, **Lagoon Cup Tournament**, **King of the Pier**, **3 Training Drills**, and a **Live 3D Avatar & Racket Customizer**.
+- **Configurable Controls (`Settings > Controls`):**
+  - Assign every input device (`Keyboard left keys`, `Keyboard right keys`, `Mouse / Touch [Split]`, `Gamepad 1 & 2 [Auto]`, `Wii Remote`) to `P1`, `P2`, or `Off` (saved automatically).
+  - Remap every keyboard binding for both players, calibrate **WebHID Wii Remote** sensitivity & optional MotionPlus gyro, and mix Master / Music / SFX / Voice / Crowd audio independently.
 
 ## Quick Start
 
@@ -32,18 +29,37 @@ Motion-controlled 3D arcade tennis across three tropical lagoon venues, powered 
 npm install
 npm run dev      # Local dev server (http://localhost:5173)
 npm run build    # Type-check & build offline bundle into ./dist/
-npm test         # Run Vitest physics, rules, AI & career unit tests
+npm test         # Run Vitest physics, rules, AI & netcode unit tests
 ```
 
-## LAN Multiplayer
+## LAN & Local Signaling Server
 
 1. Build the game once: `npm install && npm run build`
-2. Start the LAN relay & static server on the host computer:
-   - **macOS / Linux:** `python3 lagoon-server.py` (or double-click `Start-Lagoon-Server.command`)
-   - **Windows:** double-click `Start-Lagoon-Server.bat` (or run `py -3 lagoon-server.py`)
-3. **Host:** Open `http://localhost:8765`, choose **LAN Match**, configure court/mode, and press **Host Game**.
-4. **Guest:** Open `http://<host-lan-ip>:8765` in a browser, choose **LAN Match**, and press **Join Game**.
-5. Host presses **Start Match**!
+2. Start the server on the host computer (Node.js or Python 3 — zero external dependencies):
+   - **Node.js:** `npm run lan` (or `node lagoon-server.mjs [port]`)
+   - **Python 3:** `python3 lagoon-server.py [port]`
+   - **Windows / macOS launchers:** `Start-Lagoon-Server.bat` / `Start-Lagoon-Server.command`
+3. **Host:** Open `http://localhost:8765`, choose **Online & LAN**, configure venue/format, and press **Host**.
+4. **Guest:** Open `http://<host-lan-ip>:8765` in a browser and join the lobby or enter the room code.
+
+## Deployment (`elitedesk`)
+
+Two copies of the game run on the home server (Proxmox container `lagoon`, CT 102 on `elitedesk`), each following a branch:
+
+| Branch | URL | Purpose |
+| --- | --- | --- |
+| `main` | `http://192.168.50.158:8765` | Stable version |
+| `dev` | `http://192.168.50.158:8766` | Testing changes before they go to `main` |
+
+Pushing to either branch deploys it automatically:
+
+1. GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `npm ci`, `tsc --noEmit`, `npm test`, `npm run build`, and smoke-tests both the HTTP pages (`/`, `/models`) and WebSocket relay / signaling endpoints.
+2. Once CI passes, the `elitedesk` container pulls the branch, builds `./dist/` (`npm ci && npm run build`), and restarts the server. A commit that fails CI is not deployed.
+3. If the server does not answer after restart, the previous commit is rolled back automatically.
+
+Usual flow: open PR / push to `dev`, verify on port `8766`, then merge `dev` into `main`.
+
+On the server: `lagoon-deploy status` shows what each branch is running, and `journalctl -u lagoon-deploy -f` follows the deploy log.
 
 ## 3D Modeling Pipeline
 

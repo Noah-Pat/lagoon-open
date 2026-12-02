@@ -420,7 +420,7 @@ def handle_signal_ws(sock, addr, reader, hdrs, code, want_host):
 
 def resolve_dist_file(url_path):
     clean = urllib.parse.unquote(url_path.split("?", 1)[0])
-    if clean in ("", "/", "/index.html"):
+    if clean in ("", "/", "/index.html", "/models", "/models/"):
         rel = "index.html"
     else:
         rel = clean.lstrip("/")
