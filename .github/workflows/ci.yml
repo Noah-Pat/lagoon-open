@@ -1,7 +1,7 @@
 name: CI
 
-# Runs on every push to main and dev. The Lagoon container on elitedesk only
-# deploys a commit after this workflow has passed for it.
+# Runs on every push and PR to main and dev. The Lagoon container on elitedesk
+# only deploys a commit after this workflow passes.
 on:
   push:
     branches: [main, dev]
@@ -12,20 +12,38 @@ permissions:
   contents: read
 
 jobs:
-  smoke-test:
+  build-and-smoke-test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
-      - name: Compile server
-        run: python -m py_compile lagoon-server.py
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Start server
+      - name: Type-check & unit tests
+        run: |
+          npx tsc --noEmit
+          npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Syntax-check servers
+        run: |
+          python -m py_compile lagoon-server.py
+          node --check lagoon-server.mjs
+
+      - name: Start Python LAN server
         run: |
           python lagoon-server.py 8765 > server.log 2>&1 &
           for i in $(seq 1 20); do
@@ -34,7 +52,7 @@ jobs:
           done
           cat server.log; exit 1
 
-      - name: Pages are served
+      - name: Verify pages are served
         run: |
           for path in / /models; do
             code=$(curl -s -o page.html -w '%{http_code}' "http://127.0.0.1:8765$path")
@@ -42,21 +60,38 @@ jobs:
             [ "$code" = 200 ] && grep -qi '<html' page.html
           done
 
-      - name: WebSocket relay accepts a connection
+      - name: Verify WebSocket LAN relay & signaling endpoints
         run: |
           python - <<'PY'
           import base64, os, socket
-          key = base64.b64encode(os.urandom(16)).decode()
-          s = socket.create_connection(("127.0.0.1", 8765), timeout=5)
-          s.sendall((
-              "GET / HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nUpgrade: websocket\r\n"
-              "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n" % key
-          ).encode())
-          reply = s.recv(4096).decode(errors="replace")
-          print(reply.splitlines()[0])
-          assert reply.startswith("HTTP/1.1 101"), reply
+          for path in ("/", "/signal/TEST?role=host"):
+              key = base64.b64encode(os.urandom(16)).decode()
+              s = socket.create_connection(("127.0.0.1", 8765), timeout=5)
+              s.sendall((
+                  f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nUpgrade: websocket\r\n"
+                  f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+              ).encode())
+              reply = s.recv(4096).decode(errors="replace")
+              print(path, "->", reply.splitlines()[0])
+              assert reply.startswith("HTTP/1.1 101"), reply
+              s.close()
           PY
 
-      - name: Server log
+      - name: Smoke-test Node LAN server
+        run: |
+          node lagoon-server.mjs 8766 > node-server.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fs -o /dev/null http://127.0.0.1:8766/ && break
+            sleep 0.5
+          done
+          for path in / /models; do
+            code=$(curl -s -o node-page.html -w '%{http_code}' "http://127.0.0.1:8766$path")
+            echo "node $path -> $code ($(wc -c < node-page.html) bytes)"
+            [ "$code" = 200 ] && grep -qi '<html' node-page.html
+          done
+
+      - name: Server logs
         if: always()
-        run: cat server.log || true
+        run: |
+          cat server.log || true
+          cat node-server.log || true

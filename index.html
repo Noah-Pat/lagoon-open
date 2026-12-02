@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Lagoon Open — 3D Pier Tennis</title>
+</head>
+<body>
+<div id="stage">
+  <canvas id="court" aria-label="Lagoon Open 3D Tennis Court"></canvas>
+
+  <div id="bootLoader" class="chip">
+    <div class="boot-badge">TROPICAL PIER CIRCUIT</div>
+    <div class="boot-title">Lagoon Open</div>
+    <div class="boot-sub" id="bootStatus">Loading 3D pier assets…</div>
+    <div class="boot-bar"><div class="boot-fill" id="bootFill"></div></div>
+  </div>
+
+  <div id="score" class="chip broadcast-score" aria-live="polite" hidden>
+    <div class="bs-accent" id="bsAccent"></div>
+    <div class="bs-grid">
+      <span></span><span class="bs-venue" id="bsVenueLbl">LAGOON PIER</span><span class="hdr">SET</span><span class="hdr">PTS</span>
+      <span class="dot" id="srv0"></span><span class="nm"><span id="youNameHud">You</span><span class="tag" id="modeTagHud" hidden>2V2</span></span><span class="g" id="g0">0</span><span class="p" id="p0">0</span>
+      <span class="dot" id="srv1"></span><span class="nm"><span id="oppNameHud">Reef</span><span class="tag" id="oppTierHud">PRO</span></span><span class="g" id="g1">0</span><span class="p" id="p1">0</span>
+    </div>
+    <div id="scoreBadge" hidden></div>
+  </div>
+
+  <div id="trainHud" class="chip" hidden aria-live="polite">
+    <div class="blk"><span class="lbl" id="trScoreLbl">Score</span><span class="val sun" id="trScore">0</span></div>
+    <div class="blk"><span class="lbl" id="trComboLbl">Combo</span><span class="val cyan" id="trCombo">×1.0</span></div>
+    <div class="blk"><span class="lbl" id="trTimeLbl">Time</span><span class="val" id="trTime">60.0</span></div>
+    <div class="blk"><span class="lbl">Best</span><span class="val" id="trBest">0</span></div>
+  </div>
+
+  <div id="telemetry">
+    <div id="speedPill" class="chip pill"><span class="v" id="speedVal">0</span><span class="u">MPH</span></div>
+    <div id="rallyPill" class="chip pill"><span class="u">RALLY</span><span class="v" id="rallyVal">0</span></div>
+    <div id="lobBadge" class="chip pill">LOB ARMED</div>
+    <div id="pingPill" class="chip pill" hidden><span class="v" id="pingVal">--</span><span class="u">ms</span></div>
+  </div>
+
+  <div id="tools" class="tool-dock chip">
+    <div id="fpsTag" class="tool-fps" hidden>60 FPS</div>
+    <button class="tbtn tbtn-menu" id="menuBtn" type="button" title="Menu & Settings (Esc)" hidden>
+      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="8" y1="6" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="18"/></svg>
+      <span class="lbl">Menu</span>
+    </button>
+  </div>
+
+  <div id="replayBanner" class="chip" hidden>
+    <span class="rec-dot"></span>
+    <span id="replayLabel">INSTANT REPLAY</span>
+    <span class="replay-skip">Click or press any key to skip</span>
+  </div>
+
+  <div id="hawkeyeBanner" class="chip" hidden>
+    <span class="he-tag">HAWK-EYE</span>
+    <span class="he-verdict" id="hawkeyeVerdict">IN</span>
+    <span class="he-dist" id="hawkeyeDist">2.4 cm</span>
+  </div>
+
+  <div id="msg"><div class="big" id="msgBig"></div><div class="small" id="msgSmall"></div></div>
+  <div id="feedback" class="chip"></div>
+  <div id="feedback2" class="chip"></div>
+
+  <div id="chargeMeter" class="chip" hidden>
+    <div class="charge-track"><div class="charge-fill" id="chargeFill"></div></div>
+    <span class="charge-lbl" id="chargeLbl">POWER</span>
+  </div>
+
+  <div id="serveMeter" class="chip" hidden><div class="track"><div class="sweet"></div><div class="pin" id="servePin"></div></div></div>
+  <div id="serveMeter2" class="chip" hidden><div class="track"><div class="sweet"></div><div class="pin" id="servePin2"></div></div></div>
+  <div id="duoDivider" hidden></div>
+  <div id="duoTag1" class="chip duo-tag" hidden><span>P1</span></div>
+  <div id="duoTag2" class="chip duo-tag" hidden><span>P2</span></div>
+
+  <div id="specBar" class="spec-bar chip" hidden aria-label="Spectator camera controls">
+    <span class="spec-live"><i class="spec-dot"></i><span id="specCount">LIVE · 1 watching</span></span>
+    <div class="spec-cams" role="group" aria-label="Camera angle">
+      <button type="button" class="spec-btn" data-scam="umpire" aria-pressed="true">Umpire</button>
+      <button type="button" class="spec-btn" data-scam="broadcast" aria-pressed="false">TV</button>
+      <button type="button" class="spec-btn" data-scam="courtside" aria-pressed="false">Courtside</button>
+      <button type="button" class="spec-btn" data-scam="follow" aria-pressed="false" id="specFollowBtn">Follow P1</button>
+      <button type="button" class="spec-btn" data-scam="orbit" aria-pressed="false">Orbit</button>
+    </div>
+    <button type="button" class="spec-cheer" id="specCheerBtn" title="Send crowd cheer">👏 Cheer</button>
+  </div>
+
+  <div id="hint" class="chip" hidden></div>
+
+  <div id="chatBubbles" aria-hidden="true">
+    <div id="chatBubble0" class="chat-bubble team0" hidden></div>
+    <div id="chatBubble1" class="chat-bubble team1" hidden></div>
+    <div id="chatBubble2" class="chat-bubble team0" hidden></div>
+    <div id="chatBubble3" class="chat-bubble team1" hidden></div>
+  </div>
+
+  <div id="chatHud" class="chat-hud" hidden>
+    <div class="chat-hud-panel chip">
+      <div class="chat-hud-head">
+        <span id="chatHudTitle">Room Chat</span>
+        <div class="chat-hud-actions">
+          <button id="chatHudMute" class="chat-mute-btn" type="button" aria-pressed="false">Mute</button>
+          <button id="chatHudClose" class="chat-close-btn" type="button" title="Close (Esc)">Esc</button>
+        </div>
+      </div>
+      <div id="chatHudFeed" class="chat-hud-feed" aria-live="polite"></div>
+      <div id="chatHudQuick" class="chat-hud-quick"></div>
+      <div class="chat-hud-bar">
+        <input id="chatHudInput" class="chat-input" type="text" maxlength="160" autocomplete="off" placeholder="Message room… (Enter to send)">
+        <button id="chatHudSend" class="chat-send-btn" type="button">Send</button>
+      </div>
+    </div>
+    <button id="chatHudToggle" class="chat-launcher chip" type="button" title="Open Room Chat (T)">
+      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Chat</span>
+      <kbd>T</kbd>
+      <span id="chatHudUnread" class="chat-unread" hidden>0</span>
+    </button>
+  </div>
+
+  <div id="overlay" hidden>
+    <div class="card chip" id="card"></div>
+  </div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
