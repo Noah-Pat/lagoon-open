@@ -16,22 +16,16 @@ import { MenuController } from "./ui/menus";
 
 async function boot() {
   const cv = $<HTMLCanvasElement>("court");
-  const career = loadCareer();
-  const settings = loadSettings();
-  const hud = new HudController();
-
-  // Preload essential Blender 5.3 .glb hero models upfront; defer non-active venue/unlock GLBs to idle prefetch
+  const career = loadCareer(), settings = loadSettings(), hud = new HudController();
   const assets = new AssetManager();
+
   try {
-    const extraEssential =
-      career.avatar.racket && career.avatar.racket !== "classic" && career.avatar.racket !== "coral"
-        ? ([`racket_${career.avatar.racket}`] as const)
-        : [];
-    await assets.loadAll((pct, label) => hud.setBootProgress(pct, label), [...extraEssential]);
+    const rk = career.avatar.racket;
+    const extra = rk && rk !== "classic" && rk !== "coral" ? ([`racket_${rk}`] as const) : [];
+    await assets.loadAll((pct, label) => hud.setBootProgress(pct, label), [...extra]);
   } catch (err) {
     hud.hideBootLoader();
-    const detail = err instanceof Error ? err.message : String(err);
-    $("card").innerHTML = `<h1>3D Assets Unavailable</h1><p class="lede">Lagoon Open could not load its bundled 3D models. Ensure the game is built and served over HTTP.</p><p class="note">${escHtml(detail)}</p>`;
+    $("card").innerHTML = `<h1>3D Assets Unavailable</h1><p class="lede">Lagoon Open could not load its bundled 3D models. Ensure the game is built and served over HTTP.</p><p class="note">${escHtml(err instanceof Error ? err.message : String(err))}</p>`;
     $("overlay").hidden = false;
     return;
   }
@@ -39,101 +33,62 @@ async function boot() {
   assets.prefetchDeferred();
 
   let renderer: GameRenderer;
-  try {
-    renderer = new GameRenderer(cv, assets, settings.qualityIdx);
-  } catch {
+  try { renderer = new GameRenderer(cv, assets, settings.qualityIdx); } catch {
     $("card").innerHTML = `<h1>WebGL2 Required</h1><p class="lede">Lagoon Open's Three.js engine needs WebGL2 (Chrome, Edge, Firefox, or Safari).</p>`;
     $("overlay").hidden = false;
     return;
   }
 
-  const sfx = new SoundEngine(settings);
-  const music = new TropicalMusicEngine(sfx, settings);
-  const umpire = new UmpireVoice(settings);
-
-  // Forward declarations resolved right after instantiation
-  let engine!: GameEngine;
-  let net!: MultiplayerController;
-  let menus!: MenuController;
-  let chat!: ChatController;
+  const sfx = new SoundEngine(settings), music = new TropicalMusicEngine(sfx, settings), umpire = new UmpireVoice(settings);
+  let engine!: GameEngine, net!: MultiplayerController, menus!: MenuController, chat!: ChatController;
 
   const syncScoreHud = () => {
     const [t0, t1] = engine.getTeamNames();
-    const badge = net.mode === "online" ? `ROOM ${net.roomCode || ""}`.trim() : "LAN";
-    hud.updateScoreHud(engine.game, t1, engine.game.mode === "net" ? t0 : undefined, badge);
+    hud.updateScoreHud(engine.game, t1, engine.game.mode === "net" ? t0 : undefined, net.mode === "online" ? `ROOM ${net.roomCode || ""}`.trim() : "LAN");
   };
 
   const syncHint = () => {
-    const g = engine.game;
-    const isNet = g.mode === "net";
+    const g = engine.game, isNet = g.mode === "net";
     const srvSlot = (g.config.discipline === "doubles" ? g.serverSlot : g.server) as PlayerSlot;
-    const canonicalSrv = (isNet && net.isMirroredView ? (srvSlot ^ 1) : srvSlot) as PlayerSlot;
-    const serverName = isNet ? net.getSlotName(canonicalSrv) : engine.getOppName();
-    hud.setHint(
-      g,
-      engine.getOppName(),
-      !!input.wii.dev,
-      input.gamepad.connected,
-      input.touchy,
-      engine.training,
-      {
-        isSpectator: net.isSpectator,
-        myFocusSlot: net.localFocusSlot,
-        serverName,
-      }
-    );
+    const serverName = isNet ? net.getSlotName((net.isMirroredView ? srvSlot ^ 1 : srvSlot) as PlayerSlot) : engine.getOppName();
+    hud.setHint(g, engine.getOppName(), !!input.wii.dev, input.gamepad.connected, input.touchy, engine.training, {
+      isSpectator: net.isSpectator, myFocusSlot: net.localFocusSlot, serverName,
+    });
   };
 
   const syncSpectatorBar = () => {
-    const vis = net.isSpectator && engine.game.mode === "net" && engine.game.phase !== "title" && engine.game.phase !== "matchOver";
-    const followName = net.getSlotName(net.spectatorFollowSlot);
-    hud.updateSpectatorBar(
-      vis,
-      net.spectatorCamMode,
-      net.spectatorFollowSlot,
-      net.getSpectators().length,
-      followName
-    );
+    const g = engine.game;
+    const vis = net.isSpectator && g.mode === "net" && g.phase !== "title" && g.phase !== "matchOver";
+    hud.updateSpectatorBar(vis, net.spectatorCamMode, net.spectatorFollowSlot, net.getSpectators().length, net.getSlotName(net.spectatorFollowSlot));
+  };
+
+  const togglePauseMenu = (allowEnd = false) => {
+    const g = engine.game;
+    if (g.phase === "title" || (!allowEnd && (g.phase === "matchOver" || g.phase === "trainOver"))) return;
+    if (g.phase === "customizer") { menus.showTitle(); return; }
+    if (g.mode === "net") { if (menus.isOverlayOpen()) menus.closeOverlay(); else menus.showNetMenu(); return; }
+    if (g.paused) { g.paused = false; menus.closeOverlay(); } else menus.showPause();
   };
 
   const input = new InputController(cv, settings, {
-    onSwing: (pwr, intent) => engine.humanSwing(pwr, intent),
-    onChargeUpdate: (active, pwr, intent) => hud.updateChargeMeter(active, pwr, intent),
+    onSwing: (p, i) => engine.humanSwing(p, i),
+    onChargeUpdate: (a, p, i) => hud.updateChargeMeter(a, p, i),
     onArmLobToggle: () => {
       if (engine.game.phase === "rally" || engine.game.phase === "training") {
-        engine.game.lobArmed = !engine.game.lobArmed;
-        hud.updateTelemetry(engine.game);
+        engine.game.lobArmed = !engine.game.lobArmed; hud.updateTelemetry(engine.game);
       }
     },
-    onPauseToggle: () => {
-      const g = engine.game;
-      if (g.phase === "title" || g.phase === "matchOver" || g.phase === "trainOver") return;
-      if (g.phase === "customizer") { menus.showTitle(); return; }
-      if (g.mode === "net") {
-        if (menus.isOverlayOpen()) menus.closeOverlay();
-        else menus.showNetMenu();
-        return;
-      }
-      if (g.paused) { g.paused = false; menus.closeOverlay(); }
-      else menus.showPause();
-    },
+    onPauseToggle: () => togglePauseMenu(false),
     onOverlayConfirm: () => {
       if (engine.game.paused) { engine.game.paused = false; menus.closeOverlay(); }
       else if (engine.game.phase === "title" && !net.transport) { menus.closeOverlay(); engine.startMatch(); }
     },
     onSkipReplay: () => engine.skipBroadcastOverlay(),
-    onAudioUnlock: () => {
-      sfx.init();
-      if (engine.game.phase === "title") music.setMood("menu");
-    },
-    onWiiStatusChange: (connected, label, msg) => {
-      hud.updateWiiToolbar(connected, label);
-      if (msg) hud.showMsg(msg[0], msg[1], 2400);
-      syncHint();
-    },
-    onGamepadStatusChange: (connected, label) => {
-      hud.updateGamepadToolbar(connected, label);
-      if (connected) hud.showMsg("Gamepad Connected", "A Drive · B Slice · X Drop · Y Lob", 2000);
+    onAudioUnlock: () => { sfx.init(); if (engine.game.phase === "title") music.setMood("menu"); },
+    onWiiStatusChange: (c, l, msg) => { hud.updateWiiToolbar(c, l); if (msg) hud.showMsg(msg[0], msg[1], 2400); syncHint(); },
+    onGamepadStatusChange: (c, l) => {
+      hud.updateGamepadToolbar(c, l);
+      if (c) hud.showMsg("Gamepad Connected", "A Drive · B Slice · X Drop · Y Lob", 2000);
       syncHint();
     },
     isOverlayOpen: () => menus.isOverlayOpen(),
@@ -146,42 +101,35 @@ async function boot() {
     isSpectator: () => net.isSpectator && engine.game.mode === "net",
     onSpectatorCycleCam: () => { sfx.ui(); net.cycleSpectatorCamera(); },
     isDuo: () => engine.game.mode === "duo" && engine.game.phase !== "title",
-    onP2Swing: (pwr, intent) => engine.duoP2Swing(pwr, intent),
+    onP2Swing: (p, i) => engine.duoP2Swing(p, i),
     getViewportSize: () => [renderer.W, renderer.H],
     getHandedness: () => career.avatar.handedness,
   });
 
   engine = new GameEngine(career, settings, renderer, sfx, music, umpire, input, {
-    showMsg: (big, small, ms) => hud.showMsg(big, small, ms),
-    feedback: (label, detail, isCrit) => {
+    showMsg: (b, s, m) => hud.showMsg(b, s, m),
+    feedback: (l, d, c) => {
       if (engine.netCtx === "remote") {
-        if (engine.game.mode === "duo") hud.feedback2(label, detail, isCrit);
-        else net.pushEvent({ k: "fb", a: [label, detail || "", !!isCrit], slot: engine.netActorSlot, seq: engine.netActorSeq });
-      } else {
-        hud.feedback(label, detail, isCrit);
-      }
+        if (engine.game.mode === "duo") hud.feedback2(l, d, c);
+        else net.pushEvent({ k: "fb", a: [l, d || "", !!c], slot: engine.netActorSlot, seq: engine.netActorSeq });
+      } else hud.feedback(l, d, c);
     },
-    feedback2: (label, detail, isCrit) => hud.feedback2(label, detail, isCrit),
-    updateHud: () => syncScoreHud(),
+    feedback2: (l, d, c) => hud.feedback2(l, d, c),
+    updateHud: syncScoreHud,
     updateTrainHud: () => hud.updateTrainHud(engine.training, career, engine.game.mode === "training"),
     updateTelemetry: (mph, isRocket) => {
-      if (mph && mph > 20 && net.isHostLive() && !engine.netPredictMode) {
-        net.pushEvent({ k: "tel", a: [mph, !!isRocket], seq: engine.netActorSeq });
-      }
+      if (mph && mph > 20 && net.isHostLive() && !engine.netPredictMode) net.pushEvent({ k: "tel", a: [mph, !!isRocket], seq: engine.netActorSeq });
       if (engine.netCtx !== "remote" || engine.game.mode === "duo") hud.updateTelemetry(engine.game, mph, isRocket);
     },
     updateServeMeter: (v, p) => hud.updateServeMeter(v, p),
     updateServeMeter2: (v, p) => hud.updateServeMeter2(v, p),
-    setHint: () => {
-      if (engine.netCtx === "remote") return;
-      syncHint();
-    },
+    setHint: () => { if (engine.netCtx !== "remote") syncHint(); },
     showEnd: () => menus.showEnd(),
     showTrainEnd: () => menus.showTrainEnd(),
-    showTournamentBracket: (champ) => menus.showTournamentBracket(champ),
+    showTournamentBracket: (ch) => menus.showTournamentBracket(ch),
     showEndlessResult: () => menus.showEndlessResult(),
-    updateReplayBanner: (vis, lbl) => hud.updateReplayBanner(vis, lbl),
-    updateHawkEyeBanner: (vis, isIn, cm, line) => hud.updateHawkEyeBanner(vis, isIn, cm, line),
+    updateReplayBanner: (v, l) => hud.updateReplayBanner(v, l),
+    updateHawkEyeBanner: (v, ok, cm, ln) => hud.updateHawkEyeBanner(v, ok, cm, ln),
     onNetEvent: (e) => net.pushEvent(e),
     isNetRemoteClient: () => net.isRemoteClient(),
     isNetSpectator: () => net.isSpectator,
@@ -200,18 +148,18 @@ async function boot() {
     showMsg: (b, s, m) => hud.showMsg(b, s, m),
     feedback: (l, d, c) => hud.feedback(l, d, c),
     updateTelemetry: (m, r) => hud.updateTelemetry(engine.game, m, r),
-    updateHud: () => syncScoreHud(),
-    setHint: () => syncHint(),
+    updateHud: syncScoreHud,
+    setHint: syncHint,
     updatePing: (ms) => hud.updatePing(ms),
-    updateSpectatorBar: () => syncSpectatorBar(),
+    updateSpectatorBar: syncSpectatorBar,
     hideOverlayForMatch: () => { menus.closeOverlay(); syncSpectatorBar(); },
-    onChat: (senderName, senderSlot, text, quick) => chat.receivePeer(senderName, text, quick, undefined, senderSlot),
+    onChat: (name, slot, text, quick) => chat.receivePeer(name, text, quick, undefined, slot),
     onChatReset: () => chat.clearSession(),
   });
 
   chat = new ChatController({
-    onSend: (text, quick) => net.sendChat(text, quick),
-    onSound: (isRemote) => { sfx.init(); sfx.chat(isRemote); },
+    onSend: (t, q) => net.sendChat(t, q),
+    onSound: (r) => { sfx.init(); sfx.chat(r); },
     getMyName: () => net.myName || "You",
     getPeerName: () => net.getRoomSummaryName(),
     getMySlot: () => (net.isSpectator ? "spec" : net.localFocusSlot),
@@ -221,142 +169,62 @@ async function boot() {
 
   menus = new MenuController(engine, net, hud, chat);
 
-  // Spectator bar controls (camera buttons + crowd cheer reaction)
   document.querySelectorAll<HTMLButtonElement>("#specBar [data-scam]").forEach((btn) => {
     btn.onclick = () => {
       sfx.init(); sfx.ui();
       const cam = btn.dataset.scam as SpectatorCamMode;
       if (cam === "follow" && net.spectatorCamMode === "follow") {
-        const maxSlots = engine.game.config.discipline === "doubles" ? 4 : 2;
-        const nextSlot = ((net.spectatorFollowSlot + 1) % maxSlots) as PlayerSlot;
-        net.setSpectatorCamera("follow", nextSlot);
-      } else {
-        net.setSpectatorCamera(cam);
-      }
+        net.setSpectatorCamera("follow", ((net.spectatorFollowSlot + 1) % (engine.game.config.discipline === "doubles" ? 4 : 2)) as PlayerSlot);
+      } else net.setSpectatorCamera(cam);
     };
   });
   const specCheerBtn = document.getElementById("specCheerBtn");
-  if (specCheerBtn) {
-    specCheerBtn.onclick = () => {
-      sfx.init();
-      if (net.sendSpectatorCheer()) {
-        hud.feedback("CHEER!", "Crowd goes wild!");
-      }
-    };
-  }
-
-  // Top-right Menu / Pause button (Settings, Controls, Wii, Venue, Sky, Quality, Sound live in menus!)
-  $("menuBtn").onclick = () => {
-    sfx.init(); sfx.ui();
-    const g = engine.game;
-    if (g.phase === "title") return;
-    if (g.phase === "customizer") { menus.showTitle(); return; }
-    if (g.mode === "net") {
-      if (menus.isOverlayOpen()) menus.closeOverlay();
-      else menus.showNetMenu();
-      return;
-    }
-    if (g.paused) { g.paused = false; menus.closeOverlay(); }
-    else menus.showPause();
-  };
+  if (specCheerBtn) specCheerBtn.onclick = () => { sfx.init(); if (net.sendSpectatorCheer()) hud.feedback("CHEER!", "Crowd goes wild!"); };
+  $("menuBtn").onclick = () => { sfx.init(); sfx.ui(); togglePauseMenu(true); };
 
   window.addEventListener("resize", () => renderer.resize());
-
   hud.updateToolbar(settings, engine.getActiveSkyPreset().label);
 
-  // Deep-link `?room=PALM` opens straight into the Online Join lobby with code pre-filled!
   const urlRoom = normalizeRoomCode(new URLSearchParams(location.search).get("room") || "");
-  if (isValidRoomCode(urlRoom)) {
-    menus.openJoinRoomCode(urlRoom);
-  } else {
-    menus.showTitle();
-  }
+  if (isValidRoomCode(urlRoom)) menus.openJoinRoomCode(urlRoom); else menus.showTitle();
   void input.connectWii(false);
 
-  // Main animation loop + adaptive FPS quality safeguard
-  let lastTs = 0;
-  let fpsFrames = 0;
-  let fpsAcc = 0;
-  let slowStreak = 0;
-
+  let lastTs = 0, fpsFrames = 0, fpsAcc = 0, slowStreak = 0;
   function frame(ts: number) {
-    const t = ts * 0.001;
-    const dt = Math.min(0.05, lastTs ? t - lastTs : 0.016);
-    lastTs = t;
-    engine.game.now = t;
-
+    const t = ts * 0.001, dt = Math.min(0.05, lastTs ? t - lastTs : 0.016);
+    lastTs = t; engine.game.now = t;
     input.poll(ts);
 
-    if (net.role === "guest" && engine.game.mode === "net") {
-      net.guestTick(dt);
-    } else {
-      if (engine.game.mode === "net") net.hostStep(dt);
-      engine.update(dt);
-      net.hostSendSnapshot();
-    }
+    if (net.role === "guest" && engine.game.mode === "net") net.guestTick(dt);
+    else { if (engine.game.mode === "net") net.hostStep(dt); engine.update(dt); net.hostSendSnapshot(); }
 
     renderer.render({
-      now: t,
-      dt,
-      preset: engine.getActiveSkyPreset(),
-      venueId: engine.game.config.venue,
-      game: engine.game,
-      players: engine.players,
-      avatars: engine.getSlotAvatars(),
-      visibleSlots: engine.getVisibleSlots(),
-      ball: engine.ball,
-      netHit: engine.netHit,
-      crowdCheer: engine.crowd.cheer,
-      crowdHop: engine.crowd.hop,
-      marks: engine.marks,
-      trail: engine.trail,
-      training: engine.training,
-      replay: engine.replay,
-      trophyCeremony: engine.trophyCeremony,
-      focusSlot: engine.game.mode === "net" ? net.localFocusSlot : 0,
-      isSpectator: engine.game.mode === "net" && net.isSpectator,
+      now: t, dt, preset: engine.getActiveSkyPreset(), venueId: engine.game.config.venue, game: engine.game,
+      players: engine.players, avatars: engine.getSlotAvatars(), visibleSlots: engine.getVisibleSlots(), ball: engine.ball,
+      netHit: engine.netHit, crowdCheer: engine.crowd.cheer, crowdHop: engine.crowd.hop, marks: engine.marks, trail: engine.trail,
+      training: engine.training, replay: engine.replay, trophyCeremony: engine.trophyCeremony,
+      focusSlot: engine.game.mode === "net" ? net.localFocusSlot : 0, isSpectator: engine.game.mode === "net" && net.isSpectator,
     });
+    chat.updateBubbles(ts, engine.players, renderer.W, renderer.H, (x, y, z, out) => renderer.projectWorldToScreen(x, y, z, out));
 
-    chat.updateBubbles(
-      ts,
-      engine.players,
-      renderer.W,
-      renderer.H,
-      (x, y, z, out) => renderer.projectWorldToScreen(x, y, z, out)
-    );
-
-    fpsFrames++;
-    fpsAcc += dt;
+    fpsFrames++; fpsAcc += dt;
     if (fpsAcc >= 0.75) {
-      const fps = Math.round(fpsFrames / fpsAcc);
-      const tag = $("fpsTag");
+      const fps = Math.round(fpsFrames / fpsAcc), tag = $("fpsTag"), ps = renderer.getPerfStats();
       tag.textContent = `${fps} FPS`;
-      const ps = renderer.getPerfStats();
-      tag.dataset.calls = String(ps.calls);
-      tag.dataset.tris = String(ps.triangles);
-      tag.dataset.programs = String(ps.programs);
-      tag.dataset.dpr = ps.dpr.toFixed(2);
+      tag.dataset.calls = String(ps.calls); tag.dataset.tris = String(ps.triangles);
+      tag.dataset.programs = String(ps.programs); tag.dataset.dpr = ps.dpr.toFixed(2);
       tag.title = `${ps.quality} · ${ps.calls} draw calls · ${Math.round(ps.triangles / 1000)}k tris · ${ps.programs} shaders · DPR ${ps.dpr.toFixed(2)}`;
       tag.hidden = false;
       if (fps < 35 && settings.qualityIdx < 2) {
-        slowStreak++;
-        if (slowStreak >= 3) {
-          settings.qualityIdx++;
-          saveSettings(settings);
-          renderer.setQuality(settings.qualityIdx);
-          hud.updateToolbar(settings, engine.getActiveSkyPreset().label);
-          slowStreak = 0;
+        if (++slowStreak >= 3) {
+          settings.qualityIdx++; saveSettings(settings); renderer.setQuality(settings.qualityIdx);
+          hud.updateToolbar(settings, engine.getActiveSkyPreset().label); slowStreak = 0;
         }
-      } else {
-        slowStreak = 0;
-      }
-      fpsFrames = 0;
-      fpsAcc = 0;
+      } else slowStreak = 0;
+      fpsFrames = fpsAcc = 0;
     }
-
     requestAnimationFrame(frame);
   }
-
   requestAnimationFrame(frame);
 }
 
