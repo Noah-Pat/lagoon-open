@@ -114,12 +114,29 @@ export const emptyMatchStats = (): MatchStats => ({
 });
 
 // =========================================================================
-// 3 TROPICAL VENUES WITH AUTHENTIC SURFACE PHYSICS
+// 5 VENUES WITH AUTHENTIC SURFACE PHYSICS (3 Coastal + Classic Lawn + City Rooftop)
 // =========================================================================
+export const CITY_Y = -12;
+
+const COASTAL_LIGHTS: Array<[number, number, number]> = [
+  [-8.18, 2.95, -1.5],
+  [8.18, 2.95, -1.5],
+  [-8.18, 2.95, 25.2],
+  [8.18, 2.95, 25.2],
+];
+
+const COASTAL_FLOODS: Array<[number, number, number]> = [
+  [-9.2, 8.6, -2.55],
+  [9.2, 8.6, -2.55],
+  [-9.2, 8.6, 26.5],
+  [9.2, 8.6, 26.5],
+];
+
 export const VENUES: Record<VenueId, VenueDef> = {
   pier: {
     id: "pier",
     name: "Lagoon Pier",
+    shortName: "Lagoon",
     surfaceLabel: "Hard Court",
     defaultSky: "golden",
     physics: {
@@ -136,6 +153,13 @@ export const VENUES: Record<VenueId, VenueDef> = {
     deckZMin: -6.0,
     deckZMax: 30.0,
     waterY: -1.5,
+    hasWater: true,
+    isCoastal: true,
+    fogK: 1.0,
+    lightPositions: COASTAL_LIGHTS,
+    lightDistScale: 1.0,
+    lightIntensityScale: 1.0,
+    floodPositions: COASTAL_FLOODS,
     inPlayColor: [36, 152, 136],
     outPlayColor: [24, 94, 92],
     umbrellaColors: [[0.98, 0.74, 0.18], [0.18, 0.72, 0.68]],
@@ -143,6 +167,7 @@ export const VENUES: Record<VenueId, VenueDef> = {
   cove: {
     id: "cove",
     name: "Coral Cove",
+    shortName: "Cove",
     surfaceLabel: "Red Clay",
     defaultSky: "noon",
     physics: {
@@ -159,6 +184,13 @@ export const VENUES: Record<VenueId, VenueDef> = {
     deckZMin: -6.2,
     deckZMax: 30.4,
     waterY: -1.5,
+    hasWater: true,
+    isCoastal: true,
+    fogK: 1.0,
+    lightPositions: COASTAL_LIGHTS,
+    lightDistScale: 1.0,
+    lightIntensityScale: 1.0,
+    floodPositions: COASTAL_FLOODS,
     inPlayColor: [188, 86, 52],
     outPlayColor: [148, 66, 42],
     umbrellaColors: [[0.94, 0.34, 0.24], [0.96, 0.78, 0.28]],
@@ -166,6 +198,7 @@ export const VENUES: Record<VenueId, VenueDef> = {
   terrace: {
     id: "terrace",
     name: "Emerald Terrace",
+    shortName: "Terrace",
     surfaceLabel: "Fast Grass",
     defaultSky: "golden",
     physics: {
@@ -182,13 +215,102 @@ export const VENUES: Record<VenueId, VenueDef> = {
     deckZMin: -6.2,
     deckZMax: 30.4,
     waterY: -1.5,
+    hasWater: true,
+    isCoastal: true,
+    fogK: 1.0,
+    lightPositions: COASTAL_LIGHTS,
+    lightDistScale: 1.0,
+    lightIntensityScale: 1.0,
+    floodPositions: COASTAL_FLOODS,
     inPlayColor: [52, 136, 62],
     outPlayColor: [38, 102, 48],
     umbrellaColors: [[0.14, 0.56, 0.32], [0.92, 0.78, 0.26]],
   },
+  classic: {
+    id: "classic",
+    name: "Classic Lawn",
+    shortName: "Classic",
+    surfaceLabel: "Grass Stadium",
+    defaultSky: "noon",
+    physics: {
+      rest: 0.54,
+      grip: 2.15,
+      mu: 0.44,
+      vyCap: 5.9,
+      speedScale: 1.08,
+      dustColor: [0.66, 0.84, 0.48],
+      bouncePitch: 0.74,
+      label: "Grand Slam Grass",
+    },
+    deckHalfX: 25.0,
+    deckZMin: -12.0,
+    deckZMax: L + 12.0,
+    waterY: -1.5,
+    hasWater: false,
+    isCoastal: false,
+    fogK: 1.0,
+    lightPositions: [
+      [-14.9, 13.9, -1.5],
+      [14.9, 13.9, -1.5],
+      [-14.9, 13.9, 25.2],
+      [14.9, 13.9, 25.2],
+    ],
+    lightDistScale: 3.0,
+    lightIntensityScale: 0.85,
+    floodPositions: [
+      [-12.5, 13.5, 2.0],
+      [12.5, 13.5, 2.0],
+      [-12.5, 13.5, 21.8],
+      [12.5, 13.5, 21.8],
+    ],
+    inPlayColor: [66, 128, 46],
+    outPlayColor: [52, 108, 38],
+    umbrellaColors: [[0.07, 0.27, 0.15], [0.36, 0.18, 0.44]],
+  },
+  city: {
+    id: "city",
+    name: "City Rooftop",
+    shortName: "City",
+    surfaceLabel: "Hard Court",
+    defaultSky: "golden",
+    physics: {
+      rest: 0.60,
+      grip: 2.75,
+      mu: 0.60,
+      vyCap: 6.6,
+      speedScale: 1.0,
+      dustColor: [0.88, 0.90, 0.94],
+      bouncePitch: 1.02,
+      label: "Rooftop Hard",
+    },
+    deckHalfX: 16.4,
+    deckZMin: -17.4,
+    deckZMax: L + 13.8,
+    waterY: CITY_Y - 0.6,
+    hasWater: true,
+    isCoastal: false,
+    fogK: 1.55,
+    lightPositions: [
+      [-13.15, 5.3, -1.5],
+      [13.15, 5.3, -1.5],
+      [-13.15, 5.3, 25.2],
+      [13.15, 5.3, 25.2],
+    ],
+    lightDistScale: 1.8,
+    lightIntensityScale: 0.75,
+    floodPositions: [
+      [-13.15, 5.4, -1.5],
+      [13.15, 5.4, -1.5],
+      [-13.15, 5.4, 25.2],
+      [13.15, 5.4, 25.2],
+    ],
+    inPlayColor: [34, 66, 132],
+    outPlayColor: [58, 112, 74],
+    umbrellaColors: [[0.20, 0.42, 0.78], [0.28, 0.56, 0.42]],
+  },
 };
 
-export const VENUE_ORDER: VenueId[] = ["pier", "cove", "terrace"];
+export const VENUE_ORDER: VenueId[] = ["pier", "cove", "terrace", "classic", "city"];
 
 // =========================================================================
 // 4 LIGHTING PRESETS (Noon, Golden Hour, Twilight, Night Floodlights)
@@ -488,6 +610,7 @@ export const DEFAULT_SETTINGS: SettingsState = {
   muted: false,
   rallyMusic: false,
   umpireVoice: true,
+  crowdAudio: true,
   hoverFlick: false, // Disabled by default so LMB click/charge never conflicts with cursor movement!
   aiPartner: false,  // Classic Wii Sports Dual-Control is default for Doubles
   wiiSensitivity: 1.0,

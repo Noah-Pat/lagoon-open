@@ -6,7 +6,9 @@ import {
   CUSTOMIZER_PALETTES,
   normalizeRoomCode,
   PRESETS,
+  QUALITY_TIERS,
   RACKET_CATALOG,
+  SKY_CYCLE,
   TRAIL_CATALOG,
   VENUE_ORDER,
   VENUES,
@@ -26,6 +28,16 @@ import type {
 import { saveCareer, saveSettings } from "../game/career";
 import type { GameEngine } from "../game/engine";
 import { rivalDisplayName, tournamentRoundName } from "../game/tournament";
+import {
+  ACTION_LABEL,
+  DEVICE_DEFS,
+  type DeviceId,
+  type DeviceOwner,
+  KEY_ACTIONS,
+  type KeyAction,
+  keyName,
+  OWNER_LABEL,
+} from "../input/controls";
 import type { MultiplayerController } from "../net/session";
 import { NET_PORT, resolveDefaultSignalUrl } from "../net/session";
 import type { ChatController } from "./chat";
@@ -40,7 +52,15 @@ const ICO = {
   flame: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>`,
   target: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>`,
   wifi: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+  gear: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`,
+  sun: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
+  star: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+  sound: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
+  pad: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>`,
 };
+
+type SettingsReturn = "title" | "pause" | "net" | "close";
+type SettingsTab = "audio" | "controls";
 
 export class MenuController {
   private wiiMeterInterval: number | null = null;
@@ -55,9 +75,89 @@ export class MenuController {
   ) {}
 
   private clearMeters(): void {
+    this.engine.input.cancelKeyCapture();
     if (this.wiiMeterInterval !== null) {
       clearInterval(this.wiiMeterInterval);
       this.wiiMeterInterval = null;
+    }
+  }
+
+  private quickSettingsHtml(opts: { showVenue: boolean; disableVenue?: boolean; showAudioBtn?: boolean }): string {
+    const s = this.engine.settings;
+    const v = this.engine.getActiveVenue();
+    const skyLabel = s.skyOverride === "auto" ? "Sky: Auto" : `Sky: ${this.engine.getActiveSkyPreset().label.split(" ")[0]}`;
+    const qualLabel = `Quality: ${QUALITY_TIERS[s.qualityIdx]?.name || "Ultra"}`;
+    const sndLabel = s.muted ? "Muted" : "Sound: On";
+    return `
+      <div class="quick-settings" role="group" aria-label="Quick settings">
+        <button type="button" class="qs-btn" id="qsCtlBtn">${ICO.pad}<span>Controls</span></button>
+        ${opts.showAudioBtn ? `<button type="button" class="qs-btn" id="qsAudioBtn">${ICO.gear}<span>Audio &amp; Motion</span></button>` : ""}
+        <button type="button" class="qs-btn" id="qsWiiBtn" title="Connect Wii Remote via WebHID"><span class="led${this.hud.wiiConnected ? " on" : ""}" id="qsWiiLed"></span><span id="qsWiiLbl">${escHtml(this.hud.wiiLabel)}</span></button>
+        ${
+          opts.showVenue
+            ? `<button type="button" class="qs-btn" id="qsVenueBtn"${opts.disableVenue ? ' disabled title="Host picks the court"' : ""}><span class="venue-dot ${v.id}"></span><span id="qsVenueLbl">Court: ${escHtml(v.shortName)}</span></button>`
+            : ""
+        }
+        <button type="button" class="qs-btn" id="qsSkyBtn">${ICO.sun}<span id="qsSkyLbl">${escHtml(skyLabel)}</span></button>
+        <button type="button" class="qs-btn" id="qsQualBtn">${ICO.star}<span id="qsQualLbl">${escHtml(qualLabel)}</span></button>
+        <button type="button" class="qs-btn" id="qsSndBtn" aria-pressed="${!s.muted}">${ICO.sound}<span id="qsSndLbl">${escHtml(sndLabel)}</span></button>
+      </div>`;
+  }
+
+  private bindQuickSettings(returnTo: SettingsReturn, onVenueChanged?: () => void): void {
+    const s = this.engine.settings;
+    const ctlBtn = document.getElementById("qsCtlBtn");
+    if (ctlBtn) ctlBtn.onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showSettings(returnTo, "controls"); };
+    const audioBtn = document.getElementById("qsAudioBtn");
+    if (audioBtn) audioBtn.onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showSettings(returnTo, "audio"); };
+    const wiiBtn = document.getElementById("qsWiiBtn");
+    if (wiiBtn) wiiBtn.onclick = () => { this.engine.sfx.init(); void this.engine.input.connectWii(true); };
+    const venueBtn = document.getElementById("qsVenueBtn") as HTMLButtonElement | null;
+    if (venueBtn && !venueBtn.disabled) {
+      venueBtn.onclick = () => {
+        this.engine.sfx.init();
+        this.engine.sfx.ui();
+        const cur = this.engine.game.config.venue;
+        const next = VENUE_ORDER[(VENUE_ORDER.indexOf(cur) + 1) % VENUE_ORDER.length];
+        this.engine.setVenue(next);
+        const v = VENUES[next];
+        const lbl = document.getElementById("qsVenueLbl");
+        if (lbl) lbl.textContent = `Court: ${v.shortName}`;
+        const dot = venueBtn.querySelector(".venue-dot");
+        if (dot) dot.className = `venue-dot ${v.id}`;
+        onVenueChanged?.();
+      };
+    }
+    const skyBtn = document.getElementById("qsSkyBtn");
+    if (skyBtn) {
+      skyBtn.onclick = () => {
+        this.engine.sfx.init();
+        this.engine.sfx.ui();
+        s.skyOverride = SKY_CYCLE[(SKY_CYCLE.indexOf(s.skyOverride) + 1) % SKY_CYCLE.length];
+        saveSettings(s);
+        this.hud.updateToolbar(s, this.engine.getActiveSkyPreset().label);
+      };
+    }
+    const qualBtn = document.getElementById("qsQualBtn");
+    if (qualBtn) {
+      qualBtn.onclick = () => {
+        this.engine.sfx.init();
+        this.engine.sfx.ui();
+        s.qualityIdx = (s.qualityIdx + 1) % QUALITY_TIERS.length;
+        saveSettings(s);
+        this.engine.renderer.setQuality(s.qualityIdx);
+        this.hud.updateToolbar(s, this.engine.getActiveSkyPreset().label);
+      };
+    }
+    const sndBtn = document.getElementById("qsSndBtn");
+    if (sndBtn) {
+      sndBtn.onclick = () => {
+        this.engine.sfx.init();
+        s.muted = !s.muted;
+        saveSettings(s);
+        this.engine.sfx.applyVolumes();
+        this.hud.updateToolbar(s, this.engine.getActiveSkyPreset().label);
+      };
     }
   }
 
@@ -112,7 +212,13 @@ export class MenuController {
     const proBadge = c.skill >= 1000 ? `<span class="pro">PRO</span>` : "";
     const skillPct = clamp((c.skill / 1000) * 100, 3, 100);
 
-    const surfaceShort: Record<VenueId, string> = { pier: "Hard", cove: "Clay", terrace: "Grass" };
+    const surfaceShort: Record<VenueId, string> = {
+      pier: "Hard",
+      cove: "Clay",
+      terrace: "Grass",
+      classic: "Grass",
+      city: "Hard",
+    };
     const coreCards = CORE_RIVAL_IDS.map((id) => {
       const o = CAST[id];
       const crestStyle = `background:linear-gradient(135deg,${cssRgb(o.avatar.shirt)},${cssRgb(o.avatar.shorts)});border-color:${cssRgb(o.avatar.stripe)}`;
@@ -162,6 +268,10 @@ export class MenuController {
           <button class="profile-btn" id="careerBtn" type="button">
             <span>🏆 ${c.cupsWon}</span>
             <span>Trophies</span>
+          </button>
+          <button class="profile-btn" id="hubSettingsBtn" type="button" title="Audio, Controls &amp; Wii Settings">
+            ${ICO.gear}
+            <span>Settings</span>
           </button>
         </div>
       </div>
@@ -258,6 +368,8 @@ export class MenuController {
         </div>
       </div>
 
+      ${this.quickSettingsHtml({ showVenue: false })}
+
       <div class="keybar">
         <div class="keybar-items">
           <span class="key-item"><kbd>LMB</kbd> / <kbd>Space</kbd> Drive</span>
@@ -266,7 +378,7 @@ export class MenuController {
           <span class="key-item"><kbd>C</kbd> Lob</span>
           <span class="key-item"><kbd>WASD</kbd> Shade / Net</span>
         </div>
-        <span class="keybar-ctrl">Gamepad &amp; Wii Remote Ready</span>
+        <span class="keybar-ctrl">${this.hud.gpConnected ? escHtml(this.hud.gpLabel) : "Gamepad & Wii Remote Ready"}</span>
       </div>
     `,
       { variant: "hub-card" }
@@ -289,16 +401,14 @@ export class MenuController {
     document.querySelectorAll<HTMLButtonElement>("[data-venue]").forEach((b) => {
       b.onclick = () => {
         this.engine.sfx.init(); this.engine.sfx.ui();
-        cfg.venue = b.dataset.venue as VenueId;
+        this.engine.setVenue(b.dataset.venue as VenueId);
         this.showTitle();
       };
     });
     document.querySelectorAll<HTMLButtonElement>("[data-opp]:not(:disabled)").forEach((b) => {
       b.onclick = () => {
         this.engine.sfx.init(); this.engine.sfx.ui();
-        const id = b.dataset.opp!;
-        cfg.oppId = id;
-        cfg.venue = CAST[id].venue;
+        cfg.oppId = b.dataset.opp!;
         this.showTitle();
       };
     });
@@ -311,6 +421,8 @@ export class MenuController {
     $("lanBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showLanLobby(); };
     $("customBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showCustomizer(); };
     $("careerBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showCareer(); };
+    $("hubSettingsBtn").onclick = () => { this.engine.sfx.init(); this.engine.sfx.ui(); this.showSettings("title", "audio"); };
+    this.bindQuickSettings("title");
   }
 
   // ---------- TRAINING DRILLS MENU ----------
@@ -591,34 +703,155 @@ export class MenuController {
     $("cupHome").onclick = () => { this.engine.sfx.ui(); this.showTitle(); };
   }
 
-  // ---------- SETTINGS & CONTROLS (2-Column Balanced + Custom Switches) ----------
-  public showSettings(returnToPause = false): void {
+  // ---------- TABBED SETTINGS MODAL (Audio & Motion | Controls & Keybinds) ----------
+  public showSettings(returnTo: SettingsReturn = "title", tab: SettingsTab = "audio"): void {
     const s = this.engine.settings;
     const wasPaused = this.engine.game.paused;
     if (this.engine.game.phase !== "title" && this.engine.game.mode !== "net") {
       this.engine.game.paused = true;
     }
 
+    const goBack = () => {
+      this.engine.input.cancelKeyCapture();
+      if (returnTo === "title" || this.engine.game.phase === "title") this.showTitle();
+      else if (returnTo === "pause") this.showPause();
+      else if (returnTo === "net") this.showNetMenu();
+      else {
+        this.engine.game.paused = wasPaused;
+        this.closeOverlay();
+      }
+    };
+
+    const tabBar = `
+      <div class="settings-head">
+        <div>
+          <div class="eyebrow">Audio, Motion &amp; Input Routing</div>
+          <h1>Settings</h1>
+        </div>
+        <div class="seg settings-tabs" role="tablist" aria-label="Settings section">
+          <button type="button" data-stab="audio" aria-pressed="${tab === "audio"}">Audio &amp; Motion</button>
+          <button type="button" data-stab="controls" aria-pressed="${tab === "controls"}">Controls &amp; Keys</button>
+        </div>
+      </div>`;
+
+    if (tab === "controls") {
+      const inp = this.engine.input;
+      const keyCell = (setIdx: 0 | 1, act: KeyAction) =>
+        `<button type="button" data-set="${setIdx}" data-act="${act}">${escHtml(inp.controls.binds[setIdx][act].map(keyName).join(" / ") || "—")}</button>`;
+
+      this.openCard(
+        `
+        ${tabBar}
+        <p class="lede">Pick who uses each controller. In split screen <b>P1</b> plays the near court (left half) and <b>P2</b> the far court (right half). Outside split screen every device not set to <b>Off</b> plays as you.</p>
+
+        <div class="controls-grid">
+          <div class="cust-group">
+            <div class="cust-lbl"><span>Device Assignment</span></div>
+            <div class="ctl-rows">
+              ${DEVICE_DEFS.map(
+                (d) => `
+                <div class="ctl-row">
+                  <div class="ctl-meta"><b>${escHtml(d.name)}</b><span class="note">${escHtml(inp.getDeviceNote(d.id))}</span></div>
+                  <div class="seg" role="group" aria-label="${escHtml(d.name)}">
+                    ${d.opts
+                      .map(
+                        (o) =>
+                          `<button type="button" data-dev="${d.id}" data-opt="${String(o)}" aria-pressed="${inp.controls.owners[d.id] === o}">${OWNER_LABEL[String(o)]}</button>`
+                      )
+                      .join("")}
+                  </div>
+                </div>`
+              ).join("")}
+            </div>
+          </div>
+
+          <div class="cust-group">
+            <div class="cust-lbl"><span>Keyboard Keys</span><span class="val-tag">Click to rebind · Esc cancels</span></div>
+            <table class="keymap">
+              <thead><tr><th>Action</th><th>Left keys</th><th>Right keys</th></tr></thead>
+              <tbody>
+                ${KEY_ACTIONS.map(
+                  (a) => `<tr><td>${ACTION_LABEL[a]}</td><td>${keyCell(0, a)}</td><td>${keyCell(1, a)}</td></tr>`
+                ).join("")}
+              </tbody>
+            </table>
+            <div class="ctl-legend">
+              <span><b>Gamepad:</b> A/RT drive · B/LT slice · X drop · Y lob · Stick nudge · Start pause</span>
+              <span><b>Wii Remote:</b> Swing drive · Hold B slice · A toss/lob · D-pad nudge · + pause</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <button class="play" id="setClose" type="button">Done</button>
+          <button class="play ghost" id="ctlReset" type="button">Reset Defaults</button>
+        </div>
+      `,
+        { variant: "wide-card" }
+      );
+
+      document.querySelectorAll<HTMLButtonElement>("[data-stab]").forEach((b) => {
+        b.onclick = () => {
+          this.engine.sfx.ui();
+          this.showSettings(returnTo, b.dataset.stab as SettingsTab);
+        };
+      });
+      document.querySelectorAll<HTMLButtonElement>("[data-dev]").forEach((b) => {
+        b.onclick = () => {
+          this.engine.sfx.ui();
+          const raw = b.dataset.opt!;
+          const owner: DeviceOwner = raw === "split" || raw === "auto" ? raw : (Number(raw) as 0 | 1 | 2);
+          inp.setDeviceOwner(b.dataset.dev as DeviceId, owner);
+          this.showSettings(returnTo, "controls");
+        };
+      });
+      document.querySelectorAll<HTMLButtonElement>(".keymap button").forEach((b) => {
+        b.onclick = () => {
+          this.engine.sfx.ui();
+          document.querySelectorAll(".keymap button.wait").forEach((x) => x.classList.remove("wait"));
+          const setIdx = Number(b.dataset.set) as 0 | 1;
+          const act = b.dataset.act as KeyAction;
+          b.classList.add("wait");
+          b.textContent = "Press a key…";
+          inp.captureNextKey((code) => {
+            if (code !== "Escape") inp.rebindKey(setIdx, act, code);
+            this.showSettings(returnTo, "controls");
+          });
+        };
+      });
+      $("ctlReset").onclick = () => {
+        this.engine.sfx.ui();
+        inp.resetControls();
+        this.showSettings(returnTo, "controls");
+      };
+      $("setClose").onclick = () => {
+        this.engine.sfx.ui();
+        goBack();
+      };
+      return;
+    }
+
     this.openCard(
       `
-      <div class="eyebrow">Audio, Gameplay &amp; Controller Calibration</div>
-      <h1>Settings</h1>
+      ${tabBar}
 
       <div class="settings-grid">
         <div class="cust-group">
           <div class="cust-lbl"><span>Audio Mixer</span></div>
           <div class="setting-row"><span>Master Volume</span><span class="setting-ctrl"><input id="sMaster" type="range" min="0" max="1" step="0.05" value="${s.masterVol}"><span class="range-val" id="vMaster">${Math.round(s.masterVol * 100)}%</span></span></div>
           <div class="setting-row"><span>Tropical Music</span><span class="setting-ctrl"><input id="sMusic" type="range" min="0" max="1" step="0.05" value="${s.musicVol}"><span class="range-val" id="vMusic">${Math.round(s.musicVol * 100)}%</span></span></div>
-          <div class="setting-row"><span>Court &amp; Crowd SFX</span><span class="setting-ctrl"><input id="sSfx" type="range" min="0" max="1" step="0.05" value="${s.sfxVol}"><span class="range-val" id="vSfx">${Math.round(s.sfxVol * 100)}%</span></span></div>
+          <div class="setting-row"><span>Court SFX</span><span class="setting-ctrl"><input id="sSfx" type="range" min="0" max="1" step="0.05" value="${s.sfxVol}"><span class="range-val" id="vSfx">${Math.round(s.sfxVol * 100)}%</span></span></div>
           <div class="setting-row"><span>Umpire Voice</span><span class="setting-ctrl"><input id="sVoice" type="range" min="0" max="1" step="0.05" value="${s.voiceVol}"><span class="range-val" id="vVoice">${Math.round(s.voiceVol * 100)}%</span></span></div>
           <div class="setting-row"><span>Music During Rallies</span><input class="switch" id="sRallyMus" type="checkbox" ${s.rallyMusic ? "checked" : ""}></div>
           <div class="setting-row"><span>Spoken Umpire Callouts</span><input class="switch" id="sVoiceOn" type="checkbox" ${s.umpireVoice ? "checked" : ""}></div>
+          <div class="setting-row"><span>Crowd Reactions<br><span class="note">Synthesized cheers &amp; gasps</span></span><input class="switch" id="sCrowdSfx" type="checkbox" ${s.crowdAudio ? "checked" : ""}></div>
         </div>
 
         <div class="cust-group">
-          <div class="cust-lbl"><span>Controls &amp; Motion</span></div>
+          <div class="cust-lbl"><span>Gameplay &amp; Wii Motion</span></div>
           <div class="setting-row"><span>Doubles AI Partner<br><span class="note">Off = Classic Dual-Control</span></span><input class="switch" id="sAiPart" type="checkbox" ${s.aiPartner ? "checked" : ""}></div>
           <div class="setting-row"><span>Mouse Hover-Flick<br><span class="note">No-click cursor swings</span></span><input class="switch" id="sHover" type="checkbox" ${s.hoverFlick ? "checked" : ""}></div>
+          <div class="setting-row"><span>Wii Remote</span><button type="button" class="qs-btn" id="qsWiiBtn"><span class="led${this.hud.wiiConnected ? " on" : ""}" id="qsWiiLed"></span><span id="qsWiiLbl">${escHtml(this.hud.wiiLabel)}</span></button></div>
           <div class="setting-row"><span>Wii Sensitivity</span><span class="setting-ctrl"><input id="sWiiSens" type="range" min="0.6" max="1.8" step="0.1" value="${s.wiiSensitivity}"><span class="range-val" id="vWiiSens">${s.wiiSensitivity.toFixed(1)}×</span></span></div>
           <div class="setting-row"><span>MotionPlus Gyro Assist</span><input class="switch" id="sWiiMp" type="checkbox" ${s.wiiMotionPlus ? "checked" : ""}></div>
           <div class="setting-row"><span>Live Wii Swing G-Meter</span><div class="g-meter"><div class="g-fill" id="wiiGFill"></div></div></div>
@@ -640,6 +873,7 @@ export class MenuController {
       s.voiceVol = Number(($("sVoice") as HTMLInputElement).value);
       s.rallyMusic = ($("sRallyMus") as HTMLInputElement).checked;
       s.umpireVoice = ($("sVoiceOn") as HTMLInputElement).checked;
+      s.crowdAudio = ($("sCrowdSfx") as HTMLInputElement).checked;
       s.aiPartner = ($("sAiPart") as HTMLInputElement).checked;
       s.hoverFlick = ($("sHover") as HTMLInputElement).checked;
       s.wiiSensitivity = Number(($("sWiiSens") as HTMLInputElement).value);
@@ -654,9 +888,18 @@ export class MenuController {
       this.engine.music.refreshSettings();
     };
 
-    for (const id of ["sMaster", "sMusic", "sSfx", "sVoice", "sRallyMus", "sVoiceOn", "sAiPart", "sHover", "sWiiSens", "sWiiMp"]) {
+    for (const id of ["sMaster", "sMusic", "sSfx", "sVoice", "sRallyMus", "sVoiceOn", "sCrowdSfx", "sAiPart", "sHover", "sWiiSens", "sWiiMp"]) {
       $(id).oninput = apply;
     }
+    document.querySelectorAll<HTMLButtonElement>("[data-stab]").forEach((b) => {
+      b.onclick = () => {
+        apply();
+        this.engine.sfx.ui();
+        this.showSettings(returnTo, b.dataset.stab as SettingsTab);
+      };
+    });
+    const wiiBtn = document.getElementById("qsWiiBtn");
+    if (wiiBtn) wiiBtn.onclick = () => { this.engine.sfx.init(); void this.engine.input.connectWii(true); };
     $("setTestVoice").onclick = () => {
       this.engine.sfx.init();
       this.engine.umpire.announceCall("Fifteen, Love. Lagoon Open!");
@@ -664,12 +907,7 @@ export class MenuController {
     $("setClose").onclick = () => {
       apply();
       this.engine.sfx.ui();
-      if (this.engine.game.phase === "title") this.showTitle();
-      else if (returnToPause) this.showPause();
-      else {
-        this.engine.game.paused = wasPaused;
-        this.closeOverlay();
-      }
+      goBack();
     };
 
     this.wiiMeterInterval = window.setInterval(() => {
@@ -682,15 +920,16 @@ export class MenuController {
   public showPause(): void {
     this.engine.game.paused = true;
     this.openCard(`
-      <div class="eyebrow">Match Paused</div>
+      <div class="eyebrow">Match Paused · ${escHtml(this.engine.getActiveVenue().name)}</div>
       <h1>Timeout</h1>
-      <p class="lede">Adjust audio, controls, lighting, or graphics anytime, or jump straight back into the rally.</p>
+      <p class="lede">Switch courts, lighting, quality, sound, or controls below, or jump straight back into the rally.</p>
       <div class="row">
         <button class="play" id="resumeBtn" type="button">${ICO.play}<span>Resume</span></button>
         <button class="play alt" id="restartBtn" type="button">Restart</button>
-        <button class="play ghost" id="pauseSetBtn" type="button">Settings</button>
         <button class="play ghost" id="homeBtn" type="button">Main Menu</button>
       </div>
+      <div class="sec-lbl"><span>Settings</span></div>
+      ${this.quickSettingsHtml({ showVenue: true, showAudioBtn: true })}
     `);
     $("resumeBtn").onclick = () => { this.engine.sfx.ui(); this.engine.game.paused = false; this.closeOverlay(); };
     $("restartBtn").onclick = () => {
@@ -701,8 +940,11 @@ export class MenuController {
       else if (this.engine.game.mode === "duo") this.engine.startDuo();
       else this.engine.startMatch(undefined, this.engine.game.mode);
     };
-    $("pauseSetBtn").onclick = () => { this.engine.sfx.ui(); this.showSettings(true); };
     $("homeBtn").onclick = () => { this.engine.sfx.ui(); this.showTitle(); };
+    this.bindQuickSettings("pause", () => {
+      const eb = document.querySelector("#card .eyebrow");
+      if (eb) eb.textContent = `Match Paused · ${this.engine.getActiveVenue().name}`;
+    });
   }
 
   public showEnd(): void {
@@ -915,7 +1157,7 @@ export class MenuController {
         </div>
         <div class="split-row">
           <div class="seg">
-            ${VENUE_ORDER.map((v) => `<button type="button" data-lven="${v}" aria-pressed="${lc.venue === v}" ${isGuest ? "disabled" : ""}>${VENUES[v].name}</button>`).join("")}
+            ${VENUE_ORDER.map((v) => `<button type="button" data-lven="${v}" aria-pressed="${lc.venue === v}" ${isGuest ? "disabled" : ""} title="${VENUES[v].name} (${VENUES[v].surfaceLabel})">${VENUES[v].shortName}</button>`).join("")}
           </div>
           <div class="seg">
             ${(["noon", "golden", "twilight", "night"] as SkyId[]).map((sk) => `<button type="button" data-lsky="${sk}" aria-pressed="${lc.sky === sk}" ${isGuest ? "disabled" : ""}>${PRESETS[sk].label.split(" ")[0]}</button>`).join("")}
@@ -1393,9 +1635,12 @@ export class MenuController {
         <button class="play" id="resumeBtn" type="button">Back to Court</button>
         <button class="play ghost" id="leaveBtn" type="button">${this.net.isSpectator ? "Stop Watching" : "Leave Match"}</button>
       </div>
+      <div class="sec-lbl"><span>Settings</span></div>
+      ${this.quickSettingsHtml({ showVenue: false, showAudioBtn: true })}
     `);
     $("resumeBtn").onclick = () => { this.engine.sfx.ui(); this.closeOverlay(); };
     $("leaveBtn").onclick = () => { this.engine.sfx.ui(); this.net.leave(); };
+    this.bindQuickSettings("net");
   }
 
   public showNetEnd(): void {

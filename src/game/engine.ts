@@ -36,6 +36,7 @@ import type {
   TournamentState,
   TrainingDrill,
   TrainingState,
+  VenueId,
 } from "../core/types";
 import type { SoundEngine } from "../audio/soundEngine";
 import type { TropicalMusicEngine } from "../audio/music";
@@ -167,6 +168,15 @@ export class GameEngine {
     public input: InputController,
     public ui: EngineUiHooks
   ) {
+    const savedVenue = (() => {
+      try {
+        const v = localStorage.getItem("lagoon-open-venue") as VenueId | null;
+        return v && VENUES[v] ? v : "pier";
+      } catch {
+        return "pier";
+      }
+    })();
+
     this.game = {
       mode: "match",
       phase: "title",
@@ -174,7 +184,7 @@ export class GameEngine {
       config: {
         discipline: "singles",
         format: "3games",
-        venue: "pier",
+        venue: savedVenue,
         sky: "auto",
         oppId: "reef",
         oppPartnerId: "pippa",
@@ -227,6 +237,18 @@ export class GameEngine {
 
   public getActiveVenue() {
     return VENUES[this.game.config.venue] || VENUES.pier;
+  }
+
+  public setVenue(venueId: VenueId): void {
+    if (!VENUES[venueId]) return;
+    this.game.config.venue = venueId;
+    try {
+      localStorage.setItem("lagoon-open-venue", venueId);
+    } catch {
+      // ignore
+    }
+    this.updateLed();
+    this.ui.updateHud();
   }
 
   public getActiveSkyPreset(): SkyPreset {
@@ -1572,6 +1594,14 @@ export class GameEngine {
       this.training.score,
       this.training.time
     );
+    this.renderer.venues.updateClassicBoards(
+      this.game,
+      t0,
+      t1,
+      this.lastMph,
+      this.training.score,
+      this.training.time
+    );
   }
 
   public movePlayer(p: PlayerState, dt: number): void {
@@ -1694,7 +1724,7 @@ export class GameEngine {
       dt *= 0.38;
     }
 
-    this.sfx.tickAmbiance(dt);
+    this.sfx.tickAmbiance(dt, this.getActiveVenue().isCoastal);
     if (this.netHit.amp > 0.001) {
       this.netHit.elapsed += dt;
       this.netHit.amp *= Math.exp(-dt * 4.2);

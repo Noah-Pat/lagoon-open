@@ -34,13 +34,40 @@ function tvnoise(x: number, y: number, per: number): number {
   return lerp(lerp(h(ix, iy), h(ix + 1, iy), ux), lerp(h(ix, iy + 1), h(ix + 1, iy + 1), ux), uy);
 }
 
-function canvasTex(c: HTMLCanvasElement, wrap: THREE.Wrapping, srgb: boolean, aniso: number): THREE.CanvasTexture {
+export function canvasTex(c: HTMLCanvasElement, wrap: THREE.Wrapping, srgb: boolean, aniso: number): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = wrap;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = aniso;
   t.needsUpdate = true;
   return t;
+}
+
+function heightNormalTexRect(hgt: Float32Array, SW: number, SH: number, strength: number, aniso: number): THREE.CanvasTexture {
+  const c = document.createElement("canvas");
+  c.width = SW;
+  c.height = SH;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(SW, SH);
+  const d = img.data;
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      const xl = x > 0 ? x - 1 : x;
+      const xr = x < SW - 1 ? x + 1 : x;
+      const yu = y > 0 ? y - 1 : y;
+      const yd = y < SH - 1 ? y + 1 : y;
+      const nx = (hgt[y * SW + xl] - hgt[y * SW + xr]) * strength;
+      const ny = (hgt[yd * SW + x] - hgt[yu * SW + x]) * strength;
+      const il = 1 / Math.hypot(nx, ny, 1);
+      const i = (y * SW + x) * 4;
+      d[i] = (nx * il * 0.5 + 0.5) * 255;
+      d[i + 1] = (ny * il * 0.5 + 0.5) * 255;
+      d[i + 2] = (il * 0.5 + 0.5) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return canvasTex(c, THREE.ClampToEdgeWrapping, false, aniso);
 }
 
 function heightNormalTex(
@@ -81,10 +108,290 @@ function heightNormalTex(
   return canvasTex(c, wrap ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping, false, aniso);
 }
 
-interface CourtTexSet {
+export interface CourtTexSet {
   map: THREE.CanvasTexture;
   rough: THREE.CanvasTexture;
   normal: THREE.CanvasTexture;
+}
+
+interface SurfaceTexOpts {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  SW: number;
+  SH: number;
+  normalK: number;
+  lineRough: number;
+  lineCol: RGB;
+  surf: (x: number, z: number, inPlay: boolean, px: number, py: number, out: number[]) => void;
+  lineWear?: (x: number, z: number) => number;
+}
+
+function mkSurfaceTex(o: SurfaceTexOpts, aniso: number): CourtTexSet {
+  const { x0, x1, z0, z1, SW, SH } = o;
+  const spanX = x1 - x0;
+  const spanZ = z1 - z0;
+  const c = document.createElement("canvas");
+  c.width = SW;
+  c.height = SH;
+  const g = c.getContext("2d")!;
+  const img = g.createImageData(SW, SH);
+  const d = img.data;
+  const rc = document.createElement("canvas");
+  rc.width = SW;
+  rc.height = SH;
+  const rgx = rc.getContext("2d")!;
+  const rimg = rgx.createImageData(SW, SH);
+  const rd = rimg.data;
+  const hgt = new Float32Array(SW * SH);
+  const out = [0, 0, 0, 0, 0];
+  const txX = spanX / SW;
+  const txZ = spanZ / SH;
+  const cov = (dist: number, hw: number, tx: number) => clamp((hw - Math.abs(dist)) / tx + 0.5, 0, 1);
+
+  for (let py = 0; py < SH; py++) {
+    const z = z0 + (1 - (py + 0.5) / SH) * spanZ;
+    for (let px = 0; px < SW; px++) {
+      const x = x0 + ((px + 0.5) / SW) * spanX;
+      const inPlay = Math.abs(x) <= DW && z >= 0 && z <= L;
+      o.surf(x, z, inPlay, px, py, out);
+      let r = out[0];
+      let gr = out[1];
+      let b = out[2];
+      let lc = 0;
+      if (z >= -0.04 && z <= L + 0.04) {
+        lc = Math.max(lc, cov(Math.abs(x) - DW, 0.035, txX), cov(Math.abs(x) - HW, 0.032, txX));
+      }
+      if (Math.abs(x) <= DW + 0.04) {
+        lc = Math.max(lc, cov(z, 0.048, txZ), cov(z - L, 0.048, txZ));
+      }
+      if (Math.abs(x) <= HW + 0.03) {
+        lc = Math.max(lc, cov(z - (NET - SVC), 0.032, txZ), cov(z - (NET + SVC), 0.032, txZ));
+      }
+      if (z >= NET - SVC - 0.03 && z <= NET + SVC + 0.03) {
+        lc = Math.max(lc, cov(x, 0.032, txX));
+      }
+      if ((z >= 0 && z <= 0.34) || (z >= L - 0.34 && z <= L)) {
+        lc = Math.max(lc, cov(x, 0.032, txX));
+      }
+      if (lc > 0) {
+        lc *= o.lineWear ? o.lineWear(x, z) : 1;
+        r = lerp(r, o.lineCol[0], lc);
+        gr = lerp(gr, o.lineCol[1], lc);
+        b = lerp(b, o.lineCol[2], lc);
+      }
+      const idx = (py * SW + px) * 4;
+      d[idx] = clamp(r, 0, 255);
+      d[idx + 1] = clamp(gr, 0, 255);
+      d[idx + 2] = clamp(b, 0, 255);
+      d[idx + 3] = 255;
+      hgt[py * SW + px] = out[4] + lc * 0.4;
+      const rough = clamp(lerp(out[3], o.lineRough, lc), 0, 1) * 255;
+      rd[idx] = rd[idx + 1] = rd[idx + 2] = rough;
+      rd[idx + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  rgx.putImageData(rimg, 0, 0);
+  return {
+    map: canvasTex(c, THREE.ClampToEdgeWrapping, true, aniso),
+    rough: canvasTex(rc, THREE.ClampToEdgeWrapping, false, aniso),
+    normal: heightNormalTexRect(hgt, SW, SH, o.normalK, aniso),
+  };
+}
+
+export const CLASSIC_BOUNDS = { x0: -9.95, x1: 9.95, z0: -6.6, z1: L + 6.6 };
+export const CITY_BOUNDS = { x0: -12.0, x1: 12.0, z0: -9.6, z1: L + 7.6 };
+
+export function mkClassicCourtTex(aniso: number): CourtTexSet {
+  return mkSurfaceTex(
+    {
+      ...CLASSIC_BOUNDS,
+      SW: 1024,
+      SH: 2048,
+      normalK: 0.5,
+      lineRough: 0.62,
+      lineCol: [246, 246, 240],
+      surf(x, z, _inPlay, px, py, out) {
+        const band = Math.floor((z - NET) / 1.49 + 100.5) & 1 ? 1.11 : 0.9;
+        const fine = (ihash(px, py) - 0.5) * 16;
+        const blot = (vnoise2(x * 0.9, z * 0.9) - 0.5) * 14 + (vnoise2(x * 4.2, z * 4.2) - 0.5) * 8;
+        let r = 66 * band + fine * 0.55 + blot * 0.5;
+        let gr = 128 * band + fine + blot;
+        let b = 46 * band + fine * 0.35 + blot * 0.3;
+        let w = 0;
+        for (const bz of [-0.75, L + 0.75]) {
+          w = Math.max(w, Math.exp(-((x / 2.5) ** 2) - ((z - bz) / 1.3) ** 2));
+        }
+        for (const tz of [NET - SVC, NET + SVC]) {
+          w = Math.max(w, 0.32 * Math.exp(-((x / 1.3) ** 2) - ((z - tz) / 0.9) ** 2));
+        }
+        w = clamp(w * (0.5 + 0.7 * vnoise2(x * 2.3 + 7, z * 2.3)), 0, 0.9);
+        r = lerp(r, 170 + fine, w);
+        gr = lerp(gr, 146 + fine * 0.8, w);
+        b = lerp(b, 96 + fine * 0.5, w);
+        out[0] = r;
+        out[1] = gr;
+        out[2] = b;
+        out[3] = lerp(0.93, 0.82, w);
+        out[4] = fine * 0.05 + (vnoise2(x * 16, z * 16) - 0.5) * 0.7 - w * 0.3;
+      },
+      lineWear(x, z) {
+        let w = 0;
+        for (const bz of [-0.75, L + 0.75]) {
+          w = Math.max(w, Math.exp(-((x / 2.5) ** 2) - ((z - bz) / 1.3) ** 2));
+        }
+        return 1 - clamp(w, 0, 1) * 0.45 * (0.6 + 0.4 * vnoise2(x * 6, z * 6));
+      },
+    },
+    aniso
+  );
+}
+
+export function mkCityCourtTex(aniso: number): CourtTexSet {
+  return mkSurfaceTex(
+    {
+      ...CITY_BOUNDS,
+      SW: 1024,
+      SH: 2048,
+      normalK: 0.45,
+      lineRough: 0.5,
+      lineCol: [240, 240, 234],
+      surf(x, z, inPlay, px, py, out) {
+        const base = inPlay ? [34, 66, 132] : [58, 112, 74];
+        const fine = (ihash(px, py) - 0.5) * 7;
+        const mott = (vnoise2(x * 0.6, z * 0.6) - 0.5) * 7 + (vnoise2(x * 3, z * 3) - 0.5) * 4;
+        const edge = Math.max(Math.abs(x) - 11.85, Math.max(-9.45 - z, z - (L + 7.45)));
+        let r = base[0] + fine + mott;
+        let gr = base[1] + fine + mott;
+        let b = base[2] + fine + mott;
+        if (edge > 0) {
+          r = 228;
+          gr = 228;
+          b = 222;
+        }
+        out[0] = r;
+        out[1] = gr;
+        out[2] = b;
+        out[3] = 0.62;
+        out[4] = fine * 0.03 + (vnoise2(x * 22, z * 22) - 0.5) * 0.5;
+      },
+    },
+    aniso
+  );
+}
+
+export function mkPaverTex(aniso: number): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#8d8679";
+  g.fillRect(0, 0, S, S);
+  for (let j = 0; j < 4; j++) {
+    for (let i = 0; i < 2; i++) {
+      const v = 196 + Math.floor(ihash(i, j + 40) * 22) - 11;
+      g.fillStyle = `rgb(${v},${v - 8},${v - 22})`;
+      g.fillRect(i * 128 + 2, j * 64 + 2, 124, 60);
+      for (let k = 0; k < 140; k++) {
+        const w = v - 20 + ihash(k, i * 9 + j) * 30;
+        g.fillStyle = `rgba(${w},${w - 8},${w - 22},0.5)`;
+        g.fillRect(i * 128 + 2 + ihash(k, 1 + i) * 122, j * 64 + 2 + ihash(k, 2 + j) * 58, 2, 2);
+      }
+    }
+  }
+  return canvasTex(c, THREE.RepeatWrapping, true, aniso);
+}
+
+export function mkWindowTex(aniso: number): { map: THREE.CanvasTexture; lit: THREE.CanvasTexture } {
+  const S = 256;
+  const a = document.createElement("canvas");
+  const e = document.createElement("canvas");
+  a.width = a.height = e.width = e.height = S;
+  const ga = a.getContext("2d")!;
+  const ge = e.getContext("2d")!;
+  ga.fillStyle = "#c9c6bf";
+  ga.fillRect(0, 0, S, S);
+  ge.fillStyle = "#000";
+  ge.fillRect(0, 0, S, S);
+  for (let j = 0; j < 8; j++) {
+    for (let i = 0; i < 8; i++) {
+      const x = i * 32 + 5;
+      const y = j * 32 + 6;
+      const k = ihash(i, j + 77);
+      ga.fillStyle = k < 0.5 ? "#2a3440" : "#34404c";
+      ga.fillRect(x, y, 22, 20);
+      ga.fillStyle = "rgba(255,255,255,0.08)";
+      ga.fillRect(x, y, 22, 6);
+      if (ihash(i, j + 91) < 0.38) {
+        ge.fillStyle = ihash(i, j + 3) < 0.7 ? "#ffd59a" : "#cfe4ff";
+        ge.fillRect(x, y, 22, 20);
+      }
+    }
+  }
+  return {
+    map: canvasTex(a, THREE.RepeatWrapping, true, aniso),
+    lit: canvasTex(e, THREE.RepeatWrapping, true, aniso),
+  };
+}
+
+export function mkGlassTex(aniso: number): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#9fb4c4";
+  g.fillRect(0, 0, S, S);
+  for (let j = 0; j < 8; j++) {
+    g.fillStyle = "#5a6670";
+    g.fillRect(0, j * 32, S, 6);
+  }
+  for (let i = 0; i < 8; i++) {
+    g.fillStyle = "#3d464e";
+    g.fillRect(i * 32, 0, 3, S);
+  }
+  return canvasTex(c, THREE.RepeatWrapping, true, aniso);
+}
+
+export function mkCrestTex(aniso: number): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = c.height = S;
+  const g = c.getContext("2d")!;
+  g.strokeStyle = "#d8c27a";
+  g.lineWidth = 7;
+  g.beginPath();
+  g.arc(S / 2, S / 2, S / 2 - 8, 0, TAU);
+  g.stroke();
+  g.lineWidth = 2.5;
+  g.beginPath();
+  g.arc(S / 2, S / 2, S / 2 - 20, 0, TAU);
+  g.stroke();
+  for (const s of [-1, 1]) {
+    g.save();
+    g.translate(S / 2, S / 2);
+    g.rotate(s * 0.62);
+    g.lineWidth = 6;
+    g.beginPath();
+    g.ellipse(0, -34, 26, 36, 0, 0, TAU);
+    g.stroke();
+    g.lineWidth = 9;
+    g.beginPath();
+    g.moveTo(0, 2);
+    g.lineTo(0, 70);
+    g.stroke();
+    g.restore();
+  }
+  g.fillStyle = "#e9e3c8";
+  g.beginPath();
+  g.arc(S / 2, S / 2 + 50, 13, 0, TAU);
+  g.fill();
+  g.font = "900 19px 'Trebuchet MS',sans-serif";
+  g.fillStyle = "#d8c27a";
+  g.textAlign = "center";
+  g.fillText("LAGOON OPEN", S / 2, S - 44);
+  return canvasTex(c, THREE.ClampToEdgeWrapping, true, aniso);
 }
 
 function mkCourtTex(venueId: VenueId, aniso: number): CourtTexSet {
@@ -459,6 +766,7 @@ export function mkNumberTex(num: number, col: RGB, aniso: number): THREE.CanvasT
 }
 
 export interface TextureBundle {
+  aniso: number;
   getCourt: (venueId: VenueId) => CourtTexSet;
   getDeck: (venueId: VenueId) => { map: THREE.CanvasTexture; normal: THREE.CanvasTexture };
   net: THREE.CanvasTexture;
@@ -468,7 +776,7 @@ export interface TextureBundle {
 
 export function createTextures(aniso: number): TextureBundle {
   // Generate only the default Lagoon Pier textures upfront (~65% faster initial boot);
-  // Coral Cove & Emerald Terrace textures synthesize lazily on first venue selection and stay cached.
+  // other venue textures synthesize lazily on first selection and stay cached.
   const courtCache: Partial<Record<VenueId, CourtTexSet>> = {
     pier: mkCourtTex("pier", aniso),
   };
@@ -478,10 +786,13 @@ export function createTextures(aniso: number): TextureBundle {
   deckCache.pier!.map.repeat.set(1, 1);
 
   return {
+    aniso,
     getCourt(venueId: VenueId): CourtTexSet {
       let set = courtCache[venueId];
       if (!set) {
-        set = mkCourtTex(venueId, aniso);
+        if (venueId === "classic") set = mkClassicCourtTex(aniso);
+        else if (venueId === "city") set = mkCityCourtTex(aniso);
+        else set = mkCourtTex(venueId, aniso);
         courtCache[venueId] = set;
       }
       return set;

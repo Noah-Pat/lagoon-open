@@ -42,28 +42,9 @@
 
   <div id="tools" class="tool-dock chip">
     <div id="fpsTag" class="tool-fps" hidden>60 FPS</div>
-    <button class="tbtn" id="wiiBtn" type="button" title="Connect Wii Remote via WebHID"><span class="led" id="wiiLed"></span><span class="lbl" id="wiiLbl">Wii Remote</span></button>
-    <button class="tbtn" id="gpBtn" type="button" title="Gamepad status" hidden><span class="led on"></span><span class="lbl" id="gpLbl">Gamepad</span></button>
-    <span class="tsep"></span>
-    <button class="tbtn" id="skyBtn" type="button" title="Cycle lighting preset">
-      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-      <span class="lbl" id="skyLbl">Auto</span>
-    </button>
-    <button class="tbtn" id="qualBtn" type="button" title="Graphics quality">
-      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-      <span class="lbl" id="qualLbl">Ultra</span>
-    </button>
-    <button class="tbtn" id="sndBtn" type="button" aria-pressed="true" title="Toggle audio">
-      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-      <span class="lbl" id="sndLbl">Sound</span>
-    </button>
-    <button class="tbtn" id="settingsBtn" type="button" title="Settings & Controls">
-      <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
-      <span class="lbl">Settings</span>
-    </button>
-    <button class="tbtn tbtn-menu" id="menuBtn" type="button" title="Pause / Menu (Esc)" hidden>
+    <button class="tbtn tbtn-menu" id="menuBtn" type="button" title="Menu & Settings (Esc)" hidden>
       <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="8" y1="6" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="18"/></svg>
-      <span class="lbl">Pause</span>
+      <span class="lbl">Menu</span>
     </button>
   </div>
 
@@ -131,7 +112,7 @@
         <button id="chatHudSend" class="chat-send-btn" type="button">Send</button>
       </div>
     </div>
-    <button id="chatHudToggle" class="chat-launcher chip" type="button" title="Open Room Chat (T or Enter)">
+    <button id="chatHudToggle" class="chat-launcher chip" type="button" title="Open Room Chat (T)">
       <svg class="tico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <span>Chat</span>
       <kbd>T</kbd>

@@ -1,5 +1,5 @@
 import "./styles/main.css";
-import { isValidRoomCode, normalizeRoomCode, QUALITY_TIERS, SKY_CYCLE } from "./core/constants";
+import { isValidRoomCode, normalizeRoomCode } from "./core/constants";
 import type { PlayerSlot, SpectatorCamMode } from "./core/types";
 import { SoundEngine } from "./audio/soundEngine";
 import { TropicalMusicEngine } from "./audio/music";
@@ -240,32 +240,7 @@ async function boot() {
     };
   }
 
-  // Toolbar controls
-  $("wiiBtn").onclick = () => { sfx.init(); void input.connectWii(true); };
-  $("sndBtn").onclick = () => {
-    sfx.init();
-    settings.muted = !settings.muted;
-    saveSettings(settings);
-    sfx.applyVolumes();
-    hud.updateToolbar(settings, engine.getActiveSkyPreset().label);
-  };
-  $("skyBtn").onclick = () => {
-    sfx.init(); sfx.ui();
-    settings.skyOverride = SKY_CYCLE[(SKY_CYCLE.indexOf(settings.skyOverride) + 1) % SKY_CYCLE.length];
-    saveSettings(settings);
-    hud.updateToolbar(settings, engine.getActiveSkyPreset().label);
-  };
-  $("qualBtn").onclick = () => {
-    sfx.init(); sfx.ui();
-    settings.qualityIdx = (settings.qualityIdx + 1) % QUALITY_TIERS.length;
-    saveSettings(settings);
-    renderer.setQuality(settings.qualityIdx);
-    hud.updateToolbar(settings, engine.getActiveSkyPreset().label);
-  };
-  $("settingsBtn").onclick = () => {
-    sfx.init(); sfx.ui();
-    menus.showSettings(false);
-  };
+  // Top-right Menu / Pause button (Settings, Controls, Wii, Venue, Sky, Quality, Sound live in menus!)
   $("menuBtn").onclick = () => {
     sfx.init(); sfx.ui();
     const g = engine.game;

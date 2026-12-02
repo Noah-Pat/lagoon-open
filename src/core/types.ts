@@ -1,6 +1,6 @@
 export type RGB = [number, number, number];
 
-export type VenueId = "pier" | "cove" | "terrace";
+export type VenueId = "pier" | "cove" | "terrace" | "classic" | "city";
 export type SkyId = "noon" | "golden" | "twilight" | "night";
 export type SkySelection = "auto" | SkyId;
 export type MatchFormat = "1game" | "3games" | "6games";
@@ -61,6 +61,7 @@ export interface SurfacePhysics {
 export interface VenueDef {
   id: VenueId;
   name: string;
+  shortName: string;
   surfaceLabel: string;
   defaultSky: SkyId;
   physics: SurfacePhysics;
@@ -68,6 +69,13 @@ export interface VenueDef {
   deckZMin: number;
   deckZMax: number;
   waterY: number;
+  hasWater: boolean;
+  isCoastal: boolean;
+  fogK: number;
+  lightPositions: Array<[number, number, number]>;
+  lightDistScale: number;
+  lightIntensityScale: number;
+  floodPositions: Array<[number, number, number]>;
   inPlayColor: RGB;
   outPlayColor: RGB;
   umbrellaColors: [RGB, RGB];
@@ -226,6 +234,7 @@ export interface SettingsState {
   muted: boolean;
   rallyMusic: boolean;
   umpireVoice: boolean;
+  crowdAudio: boolean;
   hoverFlick: boolean;
   aiPartner: boolean;
   wiiSensitivity: number;

@@ -12,6 +12,10 @@ export class HudController {
   private fbTimer = 0;
   private fb2Timer = 0;
   private speedTimer = 0;
+  public wiiConnected = false;
+  public wiiLabel = "Wii Remote";
+  public gpConnected = false;
+  public gpLabel = "Gamepad";
 
   public setBootProgress(pct: number, label: string): void {
     const fill = $("bootFill");
@@ -316,20 +320,27 @@ export class HudController {
   }
 
   public updateToolbar(settings: SettingsState, skyLabel: string): void {
-    $("skyLbl").textContent = settings.skyOverride === "auto" ? "Sky: Auto" : skyLabel.split(" ")[0];
-    $("qualLbl").textContent = QUALITY_TIERS[settings.qualityIdx]?.name || "Ultra";
-    $("sndLbl").textContent = settings.muted ? "Muted" : "Sound";
-    $("sndBtn").setAttribute("aria-pressed", String(!settings.muted));
+    const skyLbl = document.getElementById("qsSkyLbl");
+    if (skyLbl) skyLbl.textContent = settings.skyOverride === "auto" ? "Sky: Auto" : `Sky: ${skyLabel.split(" ")[0]}`;
+    const qualLbl = document.getElementById("qsQualLbl");
+    if (qualLbl) qualLbl.textContent = `Quality: ${QUALITY_TIERS[settings.qualityIdx]?.name || "Ultra"}`;
+    const sndLbl = document.getElementById("qsSndLbl");
+    if (sndLbl) sndLbl.textContent = settings.muted ? "Muted" : "Sound: On";
+    const sndBtn = document.getElementById("qsSndBtn");
+    if (sndBtn) sndBtn.setAttribute("aria-pressed", String(!settings.muted));
   }
 
   public updateWiiToolbar(connected: boolean, label: string): void {
-    $("wiiLed").classList.toggle("on", connected);
-    $("wiiLbl").textContent = label;
+    this.wiiConnected = connected;
+    this.wiiLabel = label;
+    const led = document.getElementById("qsWiiLed");
+    if (led) led.classList.toggle("on", connected);
+    const lbl = document.getElementById("qsWiiLbl");
+    if (lbl) lbl.textContent = label;
   }
 
   public updateGamepadToolbar(connected: boolean, label: string): void {
-    const btn = $("gpBtn");
-    btn.hidden = !connected;
-    $("gpLbl").textContent = label;
+    this.gpConnected = connected;
+    this.gpLabel = label;
   }
 }

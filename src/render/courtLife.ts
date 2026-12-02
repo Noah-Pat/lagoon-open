@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { BALLKID_AVATAR, clamp, lerp, NET, smoothstep, TAU, UMPIRE_AVATAR, VENUES } from "../core/constants";
-import type { BallState, GameState, RGB } from "../core/types";
+import type { BallState, GameState, RGB, VenueId } from "../core/types";
 import { pointLabel } from "../game/rules";
 import type { AssetManager } from "./assets";
 import { buildCharacterRig, bakeSeatedUmpireBody, type CharacterRig, poseBallKid, poseSeatedUmpire } from "./characterRig";
@@ -50,6 +50,8 @@ export class CourtLife {
 
   private umpireRig: CharacterRig;
   private ballKids: Array<{ rig: CharacterRig; seed: number }> = [];
+  private venueHidesUmpire = false;
+  private povHidesUmpire = false;
   public mirrorHidden: THREE.Object3D[] = [];
   public gtaoHidden: THREE.Object3D[] = [];
 
@@ -328,8 +330,17 @@ export class CourtLife {
     this.ledTex.needsUpdate = true;
   }
 
+  public setVenueMode(venueId: VenueId): void {
+    // Classic Lawn builds its own Wimbledon-uniformed umpire, 4 line judges, and 6 ball kids.
+    const hideClassicActors = venueId === "classic";
+    this.venueHidesUmpire = hideClassicActors;
+    this.umpireRig.root.visible = !this.venueHidesUmpire && !this.povHidesUmpire;
+    for (const bk of this.ballKids) bk.rig.root.visible = !hideClassicActors;
+  }
+
   public setUmpireVisible(visible: boolean): void {
-    this.umpireRig.root.visible = visible;
+    this.povHidesUmpire = !visible;
+    this.umpireRig.root.visible = !this.venueHidesUmpire && !this.povHidesUmpire;
   }
 
   public update(t: number, cheer: number, hop: number, ball: BallState): void {

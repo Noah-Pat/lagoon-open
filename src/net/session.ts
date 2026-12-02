@@ -1598,7 +1598,7 @@ export class MultiplayerController {
       this.engine.netHit.amp *= Math.exp(-dt * 4.2);
     }
     this.engine.crowd.hop += dt * 11;
-    this.engine.sfx.tickAmbiance(dt);
+    this.engine.sfx.tickAmbiance(dt, venue.isCoastal);
 
     const g = this.engine.game;
     const isDbl = g.config.discipline === "doubles";

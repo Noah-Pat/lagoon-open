@@ -12,6 +12,7 @@ export class SoundEngine {
   private noiseP: AudioBuffer | null = null;
   private noiseB: AudioBuffer | null = null;
   private surfStarted = false;
+  private isCoastal = true;
   public gullTimer = 9;
   private settings: SettingsState;
 
@@ -88,11 +89,18 @@ export class SoundEngine {
     this.master.gain.setTargetAtTime(m, now, 0.04);
     this.sfxBus.gain.setTargetAtTime(this.settings.sfxVol, now, 0.04);
     this.musicBus.gain.setTargetAtTime(this.settings.musicVol * 0.45, now, 0.06);
+    const ambScale = this.isCoastal ? 0.72 : 0.12;
     this.ambGain.gain.setTargetAtTime(
-      this.settings.muted ? 0.0001 : 0.72 * this.settings.sfxVol,
+      this.settings.muted ? 0.0001 : ambScale * this.settings.sfxVol,
       now,
       0.15
     );
+  }
+
+  public setVenueCoastal(coastal: boolean): void {
+    if (this.isCoastal === coastal) return;
+    this.isCoastal = coastal;
+    this.applyVolumes();
   }
 
   private startSurf(): void {
@@ -265,6 +273,7 @@ export class SoundEngine {
 
   public crowdCheer(big: boolean): void {
     this.emit("crowdCheer", [big]);
+    if (!this.settings.crowdAudio) return;
     const d = big ? 1.65 : 0.78;
     const v = big ? 0.26 : 0.14;
     this.playNoise(this.noiseP, d, v, 1350, 0.55, 0.08, 0, -0.55);
@@ -279,6 +288,7 @@ export class SoundEngine {
 
   public crowdGasp(): void {
     this.emit("crowdGasp", []);
+    if (!this.settings.crowdAudio) return;
     this.playNoise(this.noiseP, 0.36, 0.15, 580, 2.0, 0.07, 0, 0);
   }
 
@@ -332,7 +342,9 @@ export class SoundEngine {
     }
   }
 
-  public tickAmbiance(dt: number): void {
+  public tickAmbiance(dt: number, coastal = true): void {
+    this.setVenueCoastal(coastal);
+    if (!coastal) return;
     this.gullTimer -= dt;
     if (this.gullTimer <= 0) {
       this.gull();

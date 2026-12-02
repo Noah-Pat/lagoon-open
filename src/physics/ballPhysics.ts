@@ -154,8 +154,8 @@ export function physStep(
       b.vx *= f;
       b.vz *= f;
     }
-  } else {
-    // Off the pier/deck! Falls into the lagoon water and splashes
+  } else if (venue.hasWater) {
+    // Off the pier/deck! Falls into the water and splashes
     if (!b.splashed && b.y <= venue.waterY) {
       b.y = venue.waterY;
       b.vx *= 0.15;
@@ -169,6 +169,12 @@ export function physStep(
       b.vz *= Math.max(0, 1 - 3.5 * dt);
       b.vy = 0;
     }
+  } else if (b.y < R && b.vy < 0) {
+    // Non-water venue ground stop
+    b.y = R;
+    b.vy = Math.abs(b.vy) > 0.6 ? -b.vy * 0.45 : 0;
+    b.vx *= 0.85;
+    b.vz *= 0.85;
   }
 
   return ev;

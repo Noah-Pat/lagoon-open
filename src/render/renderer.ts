@@ -673,7 +673,9 @@ export class GameRenderer {
       });
       this.water = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400), mat);
       this.water.rotation.x = -Math.PI / 2;
-      this.water.position.y = -1.5;
+      const vDef = VENUES[this.venues.activeVenue];
+      this.water.position.y = vDef.waterY;
+      this.water.visible = vDef.hasWater;
       this.scene.add(this.water);
       if (this.appliedPreset) this.applyWaterPreset(this.appliedPreset);
       return;
@@ -728,6 +730,9 @@ export class GameRenderer {
     };
 
     this.water = w;
+    const vDef = VENUES[this.venues.activeVenue];
+    this.water.position.y = vDef.waterY;
+    this.water.visible = vDef.hasWater;
     this.scene.add(this.water);
     if (this.appliedPreset) this.applyWaterPreset(this.appliedPreset);
   }
@@ -781,26 +786,31 @@ export class GameRenderer {
     this.hemi.groundColor.setRGB(pr.ground[0], pr.ground[1], pr.ground[2]);
     this.hemi.intensity = TUNE.hemi;
 
+    const vDef = VENUES[this.venues.activeVenue];
     this.sceneFog.color.setRGB(
       pr.horizon[0] * 0.85 + pr.zenith[0] * 0.15,
       pr.horizon[1] * 0.85 + pr.zenith[1] * 0.15,
       pr.horizon[2] * 0.85 + pr.zenith[2] * 0.15
     );
-    this.sceneFog.near = pr.fogNear;
-    this.sceneFog.far = pr.fogFar * 1.25;
+    this.sceneFog.near = pr.fogNear * vDef.fogK;
+    this.sceneFog.far = pr.fogFar * 1.25 * vDef.fogK;
 
     // Keep all PointLights permanently visible so NUM_POINT_LIGHTS stays constant (9) across all
     // sky presets — eliminates synchronous Three.js PBR shader recompilation spikes on sky changes!
     this.lanternLights.forEach((pl, i) => {
+      const pos = vDef.lightPositions[i];
+      if (pos) pl.position.set(pos[0], pos[1], pos[2]);
       const c = pr.pointCol[i];
       const mx = Math.max(c[0], c[1], c[2], 1e-4);
       pl.color.setRGB(c[0] / mx, c[1] / mx, c[2] / mx);
-      pl.intensity = i < pr.pointCount ? mx * TUNE.lantern : 0;
-      pl.distance = pr.pointDist;
+      pl.intensity = i < pr.pointCount ? mx * TUNE.lantern * vDef.lightIntensityScale : 0;
+      pl.distance = pr.pointDist * vDef.lightDistScale;
     });
-    for (const fl of this.floodLights) {
+    this.floodLights.forEach((fl, i) => {
+      const fpos = vDef.floodPositions[i];
+      if (fpos) fl.position.set(fpos[0], fpos[1], fpos[2]);
       fl.intensity = pr.floodIntensity * 35;
-    }
+    });
 
     this.venues.applyPresetGlow(pr);
     this.renderer.toneMappingExposure = pr.exposure * TUNE.exposure * pr.presetExposure;
@@ -1208,6 +1218,13 @@ export class GameRenderer {
 
     if (this.venues.activeVenue !== venueId) {
       this.venues.setVenue(venueId);
+      this.courtLife.setVenueMode(venueId);
+      const vDef = VENUES[venueId];
+      if (this.water) {
+        this.water.visible = vDef.hasWater;
+        this.water.position.y = vDef.waterY;
+      }
+      this.appliedPreset = null; // re-apply per-venue light positions, range, fogK & emissives (0ms cached PMREM!)
       this.renderer.shadowMap.needsUpdate = true;
     }
     if (this.appliedPreset !== preset) {

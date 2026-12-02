@@ -73,6 +73,47 @@ describe("240Hz Surface Physics & Pier Water Drop-off", () => {
     expect(b.y).toBeCloseTo(VENUES.pier.waterY, 2);
   });
 
+  it("keeps Classic Lawn enclosed without water splashes and gives City Rooftop elevated terrace bounds", () => {
+    expect(VENUES.classic.hasWater).toBe(false);
+    expect(VENUES.classic.isCoastal).toBe(false);
+    expect(VENUES.city.hasWater).toBe(true);
+    expect(VENUES.city.isCoastal).toBe(false);
+    expect(VENUES.city.waterY).toBeLessThan(-12);
+
+    const bClassic = makeBall();
+    bClassic.x = 15.5;
+    bClassic.y = 0.8;
+    bClassic.z = 10.0;
+    bClassic.vy = -4;
+    let classicSplashed = false;
+    let classicBounced = false;
+    for (let i = 0; i < 400; i++) {
+      const ev = physStep(bClassic, 1 / 240, VENUES.classic, true);
+      if (ev === "splash") classicSplashed = true;
+      if (ev === "bounce") {
+        classicBounced = true;
+        break;
+      }
+    }
+    expect(classicSplashed).toBe(false);
+    expect(classicBounced).toBe(true);
+
+    const bCity = makeBall();
+    bCity.x = 15.5; // inside City Rooftop terrace (deckHalfX = 16.4)
+    bCity.y = 0.8;
+    bCity.z = 10.0;
+    bCity.vy = -4;
+    let cityBounced = false;
+    for (let i = 0; i < 400; i++) {
+      const ev = physStep(bCity, 1 / 240, VENUES.city, true);
+      if (ev === "bounce") {
+        cityBounced = true;
+        break;
+      }
+    }
+    expect(cityBounced).toBe(true);
+  });
+
   it("launches shots cleanly across the net via iterative solver", () => {
     const b = makeBall();
     const mph = launchBall(b, 2.2, NET + 8.5, { mph: 90, top: 240, side: 80, clear: 0.3, tag: "drive" });

@@ -13,11 +13,12 @@ import {
   TAU,
   VENUES,
 } from "../core/constants";
-import type { RGB, SkyPreset, VenueId } from "../core/types";
+import type { GameState, RGB, SkyPreset, VenueId } from "../core/types";
 import type { NetHitState } from "../physics/ballPhysics";
 import { AssetManager, cloneWithFreshMaterials } from "./assets";
 import { buildPrim, ISLANDS, islandPoint, MeshBuilder, type SharedGeos, WHITE } from "./geometry";
 import { baseMatName, createInstancedPropMeshes, forEachMaterial, freezeStaticMatrices } from "./meshOptimize";
+import { buildCityVenue, buildClassicVenue, type CityVenueBuild, type ClassicVenueBuild } from "./stadiumVenues";
 import { ihash, type TextureBundle } from "./textures";
 
 const vcMat = (rough = 0.75, extra: THREE.MeshStandardMaterialParameters = {}) =>
@@ -84,13 +85,16 @@ function buildPierTrimGeo(deckHalfX: number, deckZMin: number, deckZMax: number,
     }
   }
 
-  // Net posts & center strap
+  return b.build();
+}
+
+function buildNetPostsGeo(): THREE.BufferGeometry {
+  const b = new MeshBuilder();
   b.addCyl(-POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
   b.addCyl(POST_X, 0, NET, 0.065, 0.06, 0, POST_H + 0.06, 16, [0.10, 0.16, 0.20]);
   b.addSphere(-POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
   b.addSphere(POST_X, POST_H + 0.08, NET, 0.072, 0.05, 0.072, 12, 8, [0.95, 0.92, 0.84]);
   b.addBox(0, NETH * 0.5, NET, 0.035, NETH * 0.5, 0.015, [0.94, 0.92, 0.86]);
-
   return b.build();
 }
 
@@ -207,15 +211,24 @@ function buildIslandPalmGeometry(): THREE.BufferGeometry {
   return b.build();
 }
 
+type CoastalVenueId = "pier" | "cove" | "terrace";
+const COASTAL_VENUES: CoastalVenueId[] = ["pier", "cove", "terrace"];
+
 export class VenueManager {
   public root = new THREE.Group();
   public activeVenue: VenueId = "pier";
 
+  private pierWorld = new THREE.Group();
+  private classicBuild: ClassicVenueBuild | null = null;
+  private cityBuild: CityVenueBuild | null = null;
+  private lastPreset: SkyPreset | null = null;
+  private lastBoardArgs: [GameState, string, string, number, number | undefined, number | undefined] | null = null;
+
   private courtMat: THREE.MeshStandardMaterial;
   private deckMesh: THREE.Mesh;
-  private deckMats: Partial<Record<VenueId, THREE.MeshStandardMaterial>> = {};
-  private trimMeshes: Record<VenueId, THREE.Mesh>;
-  private backdropGroups: Record<VenueId, THREE.Group>;
+  private deckMats: Partial<Record<CoastalVenueId, THREE.MeshStandardMaterial>> = {};
+  private trimMeshes: Record<CoastalVenueId, THREE.Mesh>;
+  private backdropGroups: Record<CoastalVenueId, THREE.Group>;
 
   public netGeo: THREE.BufferGeometry;
   public tapeGeo: THREE.BufferGeometry;
@@ -254,11 +267,20 @@ export class VenueManager {
     private assets: AssetManager
   ) {
     scene.add(this.root);
+    this.root.add(this.pierWorld);
     this._palmDummy.rotation.order = "YXZ";
     this._gullDummy.rotation.order = "YXZ";
     this._gullWingDummy.rotation.order = "YXZ";
 
-    // Court playing surface (lazy-synthesized per venue!)
+    // Shared permanent net posts & center strap (visible across all 5 venues)
+    const netPosts = new THREE.Mesh(buildNetPostsGeo(), vcMat(0.62));
+    netPosts.castShadow = true;
+    netPosts.receiveShadow = true;
+    freezeStaticMatrices(netPosts);
+    this.root.add(netPosts);
+    this.mirrorHidden.push(netPosts);
+
+    // Coastal pier court playing surface (lazy-synthesized per coastal venue!)
     const pierCourt = textures.getCourt("pier");
     this.courtMat = new THREE.MeshStandardMaterial({
       map: pierCourt.map,
@@ -271,7 +293,7 @@ export class VenueManager {
     const courtMesh = new THREE.Mesh(geos.court, this.courtMat);
     courtMesh.receiveShadow = true;
     freezeStaticMatrices(courtMesh);
-    this.root.add(courtMesh);
+    this.pierWorld.add(courtMesh);
     this.mirrorHidden.push(courtMesh);
 
     // Deck surface materials (Timber Pier upfront; Limestone & Lawn created lazily on switch)
@@ -284,31 +306,31 @@ export class VenueManager {
     this.deckMesh.castShadow = true;
     this.deckMesh.receiveShadow = true;
     freezeStaticMatrices(this.deckMesh);
-    this.root.add(this.deckMesh);
+    this.pierWorld.add(this.deckMesh);
 
-    // Venue-specific deck trims & bleachers
+    // Coastal venue-specific deck trims & bleachers
     this.trimMeshes = {
       pier: new THREE.Mesh(buildPierTrimGeo(13.0, -6.0, 30.0, [0.16, 0.30, 0.30], [0.42, 0.25, 0.14]), vcMat(0.74)),
       cove: new THREE.Mesh(buildPierTrimGeo(13.4, -6.2, 30.4, [0.76, 0.42, 0.26], [0.82, 0.72, 0.56]), vcMat(0.84)),
       terrace: new THREE.Mesh(buildPierTrimGeo(13.4, -6.2, 30.4, [0.94, 0.93, 0.88], [0.94, 0.93, 0.88]), vcMat(0.70)),
     };
-    for (const k of ["pier", "cove", "terrace"] as VenueId[]) {
+    for (const k of COASTAL_VENUES) {
       this.trimMeshes[k].castShadow = true;
       this.trimMeshes[k].receiveShadow = true;
       this.trimMeshes[k].visible = k === "pier";
       freezeStaticMatrices(this.trimMeshes[k]);
-      this.root.add(this.trimMeshes[k]);
+      this.pierWorld.add(this.trimMeshes[k]);
     }
 
-    // Venue hero backdrops (Blender .glb Coral Cove Arch & Emerald Terrace Pavilion!)
+    // Coastal venue hero backdrops (Blender .glb Coral Cove Arch & Emerald Terrace Pavilion!)
     this.backdropGroups = {
       pier: new THREE.Group(),
       cove: new THREE.Group(),
       terrace: new THREE.Group(),
     };
-    for (const k of ["pier", "cove", "terrace"] as VenueId[]) {
+    for (const k of COASTAL_VENUES) {
       this.backdropGroups[k].visible = k === "pier";
-      this.root.add(this.backdropGroups[k]);
+      this.pierWorld.add(this.backdropGroups[k]);
     }
 
     // Pier back rope rail (only visible on open Lagoon Pier)
@@ -350,7 +372,7 @@ export class VenueManager {
     const islands = new THREE.Mesh(geos.islands, vcMat(0.95));
     islands.receiveShadow = false;
     freezeStaticMatrices(islands);
-    this.root.add(islands);
+    this.pierWorld.add(islands);
     this.gtaoHidden.push(islands);
 
     if (assets.models.props.lighthouse) {
@@ -359,11 +381,11 @@ export class VenueManager {
       lh.traverse((o) => { o.castShadow = false; });
       this.collectEmissives(lh, "Mat_LampGlow", this.lampEmissives);
       freezeStaticMatrices(lh);
-      this.root.add(lh);
+      this.pierWorld.add(lh);
       this.gtaoHidden.push(lh);
     }
 
-    // Dynamic Wind/Impact Deformable Net
+    // Dynamic Wind/Impact Deformable Net (shared across all 5 venues)
     this.netGeo = geos.net;
     this.tapeGeo = geos.netTape;
     this.netBase = (this.netGeo.attributes.position.array as Float32Array).slice();
@@ -386,10 +408,10 @@ export class VenueManager {
     this.mirrorHidden.push(tapeMesh);
     this.gtaoHidden.push(tapeMesh);
 
-    // Hero Courtside Props (Blender .glb!)
+    // Hero Courtside Props (Blender .glb, coastal venues!)
     this.buildCourtsideProps();
 
-    // Training Ball Basket (.glb)
+    // Training Ball Basket (.glb, shared)
     if (assets.models.props.ball_basket) {
       this.trainingBasket = cloneWithFreshMaterials(assets.models.props.ball_basket);
       this.trainingBasket.position.set(3.2, 0, L - 0.6);
@@ -399,7 +421,7 @@ export class VenueManager {
       this.mirrorHidden.push(this.trainingBasket);
     }
 
-    // Ceremony Trophy Display (Blender lagoon_trophy.glb on coastal plinth!)
+    // Ceremony Trophy Display (Blender lagoon_trophy.glb on coastal plinth, shared!)
     this.trophyDisplay.position.set(0, 0, NET - 2.6);
     this.trophyDisplay.visible = false;
     this.mirrorHidden.push(this.trophyDisplay);
@@ -419,7 +441,7 @@ export class VenueManager {
     }
     this.root.add(this.trophyDisplay);
 
-    // Animated Sailboats (.glb)
+    // Animated Sailboats (.glb, coastal venues only)
     const boatDefs = [
       { x: -34, z: 54, s: 1.35, dir: 1, sp: 0.7 },
       { x: 42, z: 72, s: 1.15, dir: -1, sp: 0.5 },
@@ -429,12 +451,12 @@ export class VenueManager {
       obj.traverse((o) => { o.castShadow = false; });
       obj.rotation.order = "YXZ";
       obj.scale.setScalar(bt.s);
-      this.root.add(obj);
+      this.pierWorld.add(obj);
       this.boats.push({ obj, ...bt });
       this.gtaoHidden.push(obj);
     }
 
-    // Circling Seagulls (2 instanced draw calls total instead of 24!)
+    // Circling Seagulls (coastal venues only)
     const gullMat = new THREE.MeshStandardMaterial({ color: 0xf6f4ee, roughness: 0.8, side: THREE.DoubleSide });
     const gullBodyGeo = buildPrim((b) => {
       b.addSphere(0, 0, 0, 0.12, 0.08, 0.34, 10, 7, WHITE);
@@ -447,7 +469,7 @@ export class VenueManager {
     this.gullWingIm = new THREE.InstancedMesh(geos.gullWing, gullMat, gullCount * 2);
     this.gullWingIm.frustumCulled = false;
     this.gullWingIm.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.root.add(this.gullBodyIm, this.gullWingIm);
+    this.pierWorld.add(this.gullBodyIm, this.gullWingIm);
     this.gtaoHidden.push(this.gullBodyIm, this.gullWingIm);
     for (let i = 0; i < gullCount; i++) {
       this.gulls.push({ r: 22 + i * 7, h: 11 + (i % 3) * 3.5, ph: i * 1.3, sp: 0.16 + i * 0.025, cz: 22 + i * 6 });
@@ -465,12 +487,12 @@ export class VenueManager {
   private buildCourtsideProps(): void {
     const a = this.assets.models.props;
 
-    // 1. Umpire Chair (.glb) at left sideline X = -7.35, Z = NET facing +X
+    // 1. Coastal Umpire Chair (.glb) at left sideline X = -7.35, Z = NET facing +X
     if (a.umpire_chair) {
       const chair = cloneWithFreshMaterials(a.umpire_chair);
       chair.position.set(-7.35, 0, NET);
       freezeStaticMatrices(chair);
-      this.root.add(chair);
+      this.pierWorld.add(chair);
       this.mirrorHidden.push(chair);
     }
 
@@ -485,7 +507,7 @@ export class VenueManager {
         bu.position.set(bx, 0, bz);
         bu.rotation.y = ry;
         freezeStaticMatrices(bu);
-        this.root.add(bu);
+        this.pierWorld.add(bu);
         this.umbrellas.push({ obj: bu, side });
         this.mirrorHidden.push(bu);
       }
@@ -496,7 +518,7 @@ export class VenueManager {
     sb.position.set(7.4, 0, NET - 5.2);
     sb.rotation.y = Math.PI + 0.36; // angled cleanly toward player camera
     freezeStaticMatrices(sb);
-    this.root.add(sb);
+    this.pierWorld.add(sb);
     this.mirrorHidden.push(sb);
     const screen = sb.getObjectByName("LED_Screen");
     if (screen && (screen as THREE.Mesh).isMesh) {
@@ -515,7 +537,7 @@ export class VenueManager {
       this.palmSpots.map((s) => ({ x: s.x, y: 0, z: s.z, ry: s.ry })),
       { castShadow: true, receiveShadow: true, dynamic: true }
     );
-    for (const im of this.instancedPalms) this.root.add(im);
+    for (const im of this.instancedPalms) this.pierWorld.add(im);
 
     // Distant island palms (single instanced draw call for all 12 wild silhouettes — saves 215 draw calls & 96k tris!)
     const islandPalmCount = ISLANDS.length * 3;
@@ -543,7 +565,7 @@ export class VenueManager {
     });
     islandPalms.instanceMatrix.needsUpdate = true;
     freezeStaticMatrices(islandPalms);
-    this.root.add(islandPalms);
+    this.pierWorld.add(islandPalms);
     this.gtaoHidden.push(islandPalms);
 
     // 5. Pier Lanterns (.glb instanced -> 3 draw calls total instead of 20!)
@@ -556,7 +578,7 @@ export class VenueManager {
       for (const im of lanternIms) {
         this.collectEmissives(im, "Mat_LanternGlow", this.lanternEmissives);
         freezeStaticMatrices(im);
-        this.root.add(im);
+        this.pierWorld.add(im);
         this.gtaoHidden.push(im);
       }
     }
@@ -571,7 +593,7 @@ export class VenueManager {
       for (const im of floodIms) {
         this.collectEmissives(im, "Mat_FloodGlow", this.floodEmissives);
         freezeStaticMatrices(im);
-        this.root.add(im);
+        this.pierWorld.add(im);
         this.gtaoHidden.push(im);
       }
     }
@@ -579,37 +601,76 @@ export class VenueManager {
 
   public setVenue(venueId: VenueId): void {
     this.activeVenue = venueId;
-    const tex = this.textures.getCourt(venueId);
-    this.courtMat.map = tex.map;
-    this.courtMat.roughnessMap = tex.rough;
-    this.courtMat.normalMap = tex.normal;
+    const isCoastal = venueId === "pier" || venueId === "cove" || venueId === "terrace";
+    this.pierWorld.visible = isCoastal;
 
-    let dMat = this.deckMats[venueId];
-    if (!dMat) {
-      const dTex = this.textures.getDeck(venueId);
-      const rough = venueId === "cove" ? 0.86 : venueId === "terrace" ? 0.90 : 0.78;
-      dMat = new THREE.MeshStandardMaterial({ map: dTex.map, normalMap: dTex.normal, roughness: rough });
-      this.deckMats[venueId] = dMat;
+    if (venueId === "classic" && !this.classicBuild) {
+      this.classicBuild = buildClassicVenue(this.textures);
+      this.root.add(this.classicBuild.group);
+      this.gtaoHidden.push(...this.classicBuild.gtaoHidden);
+      this.mirrorHidden.push(...this.classicBuild.mirrorHidden);
+      if (this.lastPreset) this.classicBuild.applyPreset(this.lastPreset);
+      if (this.lastBoardArgs) this.classicBuild.updateBoards(...this.lastBoardArgs);
     }
-    this.deckMesh.material = dMat;
-    for (const k of ["pier", "cove", "terrace"] as VenueId[]) {
-      this.trimMeshes[k].visible = k === venueId;
-      this.backdropGroups[k].visible = k === venueId;
+    if (venueId === "city" && !this.cityBuild) {
+      this.cityBuild = buildCityVenue(this.textures);
+      this.root.add(this.cityBuild.group);
+      this.gtaoHidden.push(...this.cityBuild.gtaoHidden);
+      this.mirrorHidden.push(...this.cityBuild.mirrorHidden);
+      if (this.lastPreset) this.cityBuild.applyPreset(this.lastPreset);
     }
 
-    // Retint bench umbrella stripes per venue palette!
-    const uCols = VENUES[venueId].umbrellaColors;
-    for (const u of this.umbrellas) {
-      const col = uCols[u.side];
-      forEachMaterial(u.obj, (m) => {
-        if (baseMatName(m) === "Mat_CanopyA") {
-          (m as THREE.MeshStandardMaterial).color.setRGB(col[0], col[1], col[2]);
-        }
-      });
+    if (this.classicBuild) this.classicBuild.group.visible = venueId === "classic";
+    if (this.cityBuild) this.cityBuild.group.visible = venueId === "city";
+
+    if (isCoastal) {
+      const tex = this.textures.getCourt(venueId);
+      this.courtMat.map = tex.map;
+      this.courtMat.roughnessMap = tex.rough;
+      this.courtMat.normalMap = tex.normal;
+
+      let dMat = this.deckMats[venueId];
+      if (!dMat) {
+        const dTex = this.textures.getDeck(venueId);
+        const rough = venueId === "cove" ? 0.86 : venueId === "terrace" ? 0.90 : 0.78;
+        dMat = new THREE.MeshStandardMaterial({ map: dTex.map, normalMap: dTex.normal, roughness: rough });
+        this.deckMats[venueId] = dMat;
+      }
+      this.deckMesh.material = dMat;
+      for (const k of COASTAL_VENUES) {
+        this.trimMeshes[k].visible = k === venueId;
+        this.backdropGroups[k].visible = k === venueId;
+      }
+
+      // Retint bench umbrella stripes per coastal venue palette!
+      const uCols = VENUES[venueId].umbrellaColors;
+      for (const u of this.umbrellas) {
+        const col = uCols[u.side];
+        forEachMaterial(u.obj, (m) => {
+          if (baseMatName(m) === "Mat_CanopyA") {
+            (m as THREE.MeshStandardMaterial).color.setRGB(col[0], col[1], col[2]);
+          }
+        });
+      }
+    }
+  }
+
+  public updateClassicBoards(
+    game: GameState,
+    youLabel: string,
+    oppLabel: string,
+    speedMph: number,
+    trainingScore?: number,
+    trainingTime?: number
+  ): void {
+    this.lastBoardArgs = [game, youLabel, oppLabel, speedMph, trainingScore, trainingTime];
+    if (this.classicBuild) {
+      this.classicBuild.updateBoards(game, youLabel, oppLabel, speedMph, trainingScore, trainingTime);
     }
   }
 
   public applyPresetGlow(pr: SkyPreset): void {
+    this.lastPreset = pr;
     for (const m of this.lanternEmissives) {
       m.emissive.setRGB(1.0, 0.72, 0.34);
       m.emissiveIntensity = 0.4 + pr.lanternGlow;
@@ -626,6 +687,8 @@ export class VenueManager {
       m.emissive.setRGB(1.0, 0.76, 0.40);
       m.emissiveIntensity = 0.22 + pr.lanternGlow * 0.36;
     }
+    if (this.classicBuild) this.classicBuild.applyPreset(pr);
+    if (this.cityBuild) this.cityBuild.applyPreset(pr);
   }
 
   public animate(t: number, netHit: NetHitState): void {
@@ -652,66 +715,70 @@ export class VenueManager {
       deform(this.tapeGeo, this.tapeBase);
     }
 
-    // Swaying instanced pier palms (4 matrix updates -> 1-2 draw calls!)
-    if (this.instancedPalms.length > 0) {
-      for (let i = 0; i < this.palmSpots.length; i++) {
-        const sp = this.palmSpots[i];
-        const sw = Math.sin(t * 1.15 + i * 1.7) * 0.04;
-        this._palmDummy.position.set(sp.x, 0, sp.z);
-        this._palmDummy.rotation.set(sw, sp.ry, sw * 0.7);
-        this._palmDummy.scale.setScalar(1);
-        this._palmDummy.updateMatrix();
-        for (let m = 0; m < this.instancedPalms.length; m++) {
-          const im = this.instancedPalms[m];
-          const rel = im.userData.localRelMatrix as THREE.Matrix4 | undefined;
-          if (rel) {
-            this._palmMat.multiplyMatrices(this._palmDummy.matrix, rel);
-            im.setMatrixAt(i, this._palmMat);
-          } else {
-            im.setMatrixAt(i, this._palmDummy.matrix);
+    if (this.pierWorld.visible) {
+      // Swaying instanced pier palms (4 matrix updates -> 1-2 draw calls!)
+      if (this.instancedPalms.length > 0) {
+        for (let i = 0; i < this.palmSpots.length; i++) {
+          const sp = this.palmSpots[i];
+          const sw = Math.sin(t * 1.15 + i * 1.7) * 0.04;
+          this._palmDummy.position.set(sp.x, 0, sp.z);
+          this._palmDummy.rotation.set(sw, sp.ry, sw * 0.7);
+          this._palmDummy.scale.setScalar(1);
+          this._palmDummy.updateMatrix();
+          for (let m = 0; m < this.instancedPalms.length; m++) {
+            const im = this.instancedPalms[m];
+            const rel = im.userData.localRelMatrix as THREE.Matrix4 | undefined;
+            if (rel) {
+              this._palmMat.multiplyMatrices(this._palmDummy.matrix, rel);
+              im.setMatrixAt(i, this._palmMat);
+            } else {
+              im.setMatrixAt(i, this._palmDummy.matrix);
+            }
           }
         }
+        for (let m = 0; m < this.instancedPalms.length; m++) {
+          this.instancedPalms[m].instanceMatrix.needsUpdate = true;
+        }
       }
-      for (let m = 0; m < this.instancedPalms.length; m++) {
-        this.instancedPalms[m].instanceMatrix.needsUpdate = true;
+
+      // Sailboats gliding on lagoon
+      for (const bt of this.boats) {
+        const bx = bt.x + Math.sin(t * 0.08 * bt.sp + bt.z) * 14 * bt.dir;
+        bt.obj.position.set(bx, -1.42 + Math.sin(t * 1.4 + bt.x) * 0.12, bt.z);
+        bt.obj.rotation.set(0, bt.dir > 0 ? Math.PI * 0.42 : -Math.PI * 0.58, Math.sin(t * 1.1 + bt.z) * 0.07);
       }
+
+      // Circling instanced gulls (2 draw calls total!)
+      for (let i = 0; i < this.gulls.length; i++) {
+        const g = this.gulls[i];
+        const a = t * g.sp + g.ph;
+        const gx = Math.cos(a) * g.r;
+        const gz = g.cz + Math.sin(a) * g.r * 0.55;
+        const gy = g.h + Math.sin(t * 0.9 + g.ph) * 0.7;
+        const yaw = Math.atan2(-Math.sin(a) * g.r, Math.cos(a) * g.r * 0.55);
+        const flap = Math.sin(t * 11 + g.ph) * 0.55;
+
+        this._gullDummy.position.set(gx, gy, gz);
+        this._gullDummy.rotation.set(0, yaw, 0);
+        this._gullDummy.updateMatrix();
+        this.gullBodyIm.setMatrixAt(i, this._gullDummy.matrix);
+
+        this._gullWingDummy.position.set(0, 0, 0);
+        this._gullWingDummy.rotation.set(0, 0, flap);
+        this._gullWingDummy.updateMatrix();
+        this._gullMat.multiplyMatrices(this._gullDummy.matrix, this._gullWingDummy.matrix);
+        this.gullWingIm.setMatrixAt(i * 2, this._gullMat);
+
+        this._gullWingDummy.rotation.set(0, Math.PI, flap);
+        this._gullWingDummy.updateMatrix();
+        this._gullMat.multiplyMatrices(this._gullDummy.matrix, this._gullWingDummy.matrix);
+        this.gullWingIm.setMatrixAt(i * 2 + 1, this._gullMat);
+      }
+      this.gullBodyIm.instanceMatrix.needsUpdate = true;
+      this.gullWingIm.instanceMatrix.needsUpdate = true;
+    } else if (this.activeVenue === "classic" && this.classicBuild) {
+      this.classicBuild.tickClock();
     }
-
-    // Sailboats gliding on lagoon
-    for (const bt of this.boats) {
-      const bx = bt.x + Math.sin(t * 0.08 * bt.sp + bt.z) * 14 * bt.dir;
-      bt.obj.position.set(bx, -1.42 + Math.sin(t * 1.4 + bt.x) * 0.12, bt.z);
-      bt.obj.rotation.set(0, bt.dir > 0 ? Math.PI * 0.42 : -Math.PI * 0.58, Math.sin(t * 1.1 + bt.z) * 0.07);
-    }
-
-    // Circling instanced gulls (2 draw calls total!)
-    for (let i = 0; i < this.gulls.length; i++) {
-      const g = this.gulls[i];
-      const a = t * g.sp + g.ph;
-      const gx = Math.cos(a) * g.r;
-      const gz = g.cz + Math.sin(a) * g.r * 0.55;
-      const gy = g.h + Math.sin(t * 0.9 + g.ph) * 0.7;
-      const yaw = Math.atan2(-Math.sin(a) * g.r, Math.cos(a) * g.r * 0.55);
-      const flap = Math.sin(t * 11 + g.ph) * 0.55;
-
-      this._gullDummy.position.set(gx, gy, gz);
-      this._gullDummy.rotation.set(0, yaw, 0);
-      this._gullDummy.updateMatrix();
-      this.gullBodyIm.setMatrixAt(i, this._gullDummy.matrix);
-
-      this._gullWingDummy.position.set(0, 0, 0);
-      this._gullWingDummy.rotation.set(0, 0, flap);
-      this._gullWingDummy.updateMatrix();
-      this._gullMat.multiplyMatrices(this._gullDummy.matrix, this._gullWingDummy.matrix);
-      this.gullWingIm.setMatrixAt(i * 2, this._gullMat);
-
-      this._gullWingDummy.rotation.set(0, Math.PI, flap);
-      this._gullWingDummy.updateMatrix();
-      this._gullMat.multiplyMatrices(this._gullDummy.matrix, this._gullWingDummy.matrix);
-      this.gullWingIm.setMatrixAt(i * 2 + 1, this._gullMat);
-    }
-    this.gullBodyIm.instanceMatrix.needsUpdate = true;
-    this.gullWingIm.instanceMatrix.needsUpdate = true;
 
     if (this.trophyDisplay.visible) {
       this.trophyDisplay.rotation.y = t * 0.85;
