@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import {
-  clamp,
   FLOODLIGHT_XZ,
   L,
   LANTERN_XZ,
@@ -256,9 +255,18 @@ export class VenueManager {
 
   public ledScreenMesh: THREE.Mesh | null = null;
   public trophyDisplay = new THREE.Group();
-  public trainingBasket: THREE.Object3D | null = null;
+  public trainingBasket = new THREE.Group();
   public mirrorHidden: THREE.Object3D[] = [];
   public gtaoHidden: THREE.Object3D[] = [];
+
+  private archAttached = false;
+  private pavAttached = false;
+  private basketAttached = false;
+  private trophyAttached = false;
+  private archLoading = false;
+  private pavLoading = false;
+  private basketLoading = false;
+  private trophyLoading = false;
 
   constructor(
     scene: THREE.Scene,
@@ -348,24 +356,14 @@ export class VenueManager {
     freezeStaticMatrices(pierBackRail);
     this.backdropGroups.pier.add(pierBackRail);
 
-    // Coral Cove Limestone Archway & Pergola (.glb)
+    // Coral Cove Limestone Archway & Pergola (.glb, attached lazily if deferred)
     if (assets.models.venues.coral_cove_arch) {
-      const arch = cloneWithFreshMaterials(assets.models.venues.coral_cove_arch);
-      arch.position.set(0, 0, 28.8);
-      arch.rotation.y = Math.PI; // face court (-Z)
-      this.collectEmissives(arch, "Mat_VenueLampGlow", this.venueLampEmissives);
-      freezeStaticMatrices(arch);
-      this.backdropGroups.cove.add(arch);
+      this.attachCoralCoveArch(assets.models.venues.coral_cove_arch);
     }
 
-    // Emerald Terrace Coastal Club Pavilion (.glb)
+    // Emerald Terrace Coastal Club Pavilion (.glb, attached lazily if deferred)
     if (assets.models.venues.emerald_pavilion) {
-      const pav = cloneWithFreshMaterials(assets.models.venues.emerald_pavilion);
-      pav.position.set(0, 0, 28.6);
-      pav.rotation.y = Math.PI;
-      this.collectEmissives(pav, "Mat_VenueLampGlow", this.venueLampEmissives);
-      freezeStaticMatrices(pav);
-      this.backdropGroups.terrace.add(pav);
+      this.attachEmeraldPavilion(assets.models.venues.emerald_pavilion);
     }
 
     // Distant Islands + island palms + Lighthouse (.glb)
@@ -411,14 +409,13 @@ export class VenueManager {
     // Hero Courtside Props (Blender .glb, coastal venues!)
     this.buildCourtsideProps();
 
-    // Training Ball Basket (.glb, shared)
+    // Training Ball Basket (.glb, shared, mounted lazily if deferred)
+    this.trainingBasket.position.set(3.2, 0, L - 0.6);
+    this.trainingBasket.visible = false;
+    this.root.add(this.trainingBasket);
+    this.mirrorHidden.push(this.trainingBasket);
     if (assets.models.props.ball_basket) {
-      this.trainingBasket = cloneWithFreshMaterials(assets.models.props.ball_basket);
-      this.trainingBasket.position.set(3.2, 0, L - 0.6);
-      this.trainingBasket.visible = false;
-      freezeStaticMatrices(this.trainingBasket);
-      this.root.add(this.trainingBasket);
-      this.mirrorHidden.push(this.trainingBasket);
+      this.attachTrainingBasket(assets.models.props.ball_basket);
     }
 
     // Ceremony Trophy Display (Blender lagoon_trophy.glb on coastal plinth, shared!)
@@ -434,10 +431,7 @@ export class VenueManager {
     plinth.receiveShadow = true;
     this.trophyDisplay.add(plinth);
     if (assets.models.props.lagoon_trophy) {
-      const tr = cloneWithFreshMaterials(assets.models.props.lagoon_trophy);
-      tr.position.y = 0.85;
-      tr.scale.setScalar(1.35);
-      this.trophyDisplay.add(tr);
+      this.attachTrophy(assets.models.props.lagoon_trophy);
     }
     this.root.add(this.trophyDisplay);
 
@@ -599,10 +593,112 @@ export class VenueManager {
     }
   }
 
+  private attachCoralCoveArch(model: THREE.Group): void {
+    if (this.archAttached) return;
+    this.archAttached = true;
+    const arch = cloneWithFreshMaterials(model);
+    arch.position.set(0, 0, 28.8);
+    arch.rotation.y = Math.PI; // face court (-Z)
+    this.collectEmissives(arch, "Mat_VenueLampGlow", this.venueLampEmissives);
+    freezeStaticMatrices(arch);
+    this.backdropGroups.cove.add(arch);
+    if (this.lastPreset) this.applyPresetGlow(this.lastPreset);
+  }
+
+  private attachEmeraldPavilion(model: THREE.Group): void {
+    if (this.pavAttached) return;
+    this.pavAttached = true;
+    const pav = cloneWithFreshMaterials(model);
+    pav.position.set(0, 0, 28.6);
+    pav.rotation.y = Math.PI;
+    this.collectEmissives(pav, "Mat_VenueLampGlow", this.venueLampEmissives);
+    freezeStaticMatrices(pav);
+    this.backdropGroups.terrace.add(pav);
+    if (this.lastPreset) this.applyPresetGlow(this.lastPreset);
+  }
+
+  private attachTrainingBasket(model: THREE.Group): void {
+    if (this.basketAttached) return;
+    this.basketAttached = true;
+    const basket = cloneWithFreshMaterials(model);
+    freezeStaticMatrices(basket);
+    this.trainingBasket.add(basket);
+  }
+
+  private attachTrophy(model: THREE.Group): void {
+    if (this.trophyAttached) return;
+    this.trophyAttached = true;
+    const tr = cloneWithFreshMaterials(model);
+    tr.position.y = 0.85;
+    tr.scale.setScalar(1.35);
+    this.trophyDisplay.add(tr);
+  }
+
+  public setTrainingBasketVisible(visible: boolean): void {
+    this.trainingBasket.visible = visible;
+    if (visible && !this.basketAttached && !this.basketLoading) {
+      if (this.assets.models.props.ball_basket) {
+        this.attachTrainingBasket(this.assets.models.props.ball_basket);
+      } else {
+        this.basketLoading = true;
+        void this.assets
+          .ensureModel("ball_basket")
+          .then((m) => this.attachTrainingBasket(m))
+          .finally(() => {
+            this.basketLoading = false;
+          });
+      }
+    }
+  }
+
+  public setTrophyVisible(visible: boolean): void {
+    this.trophyDisplay.visible = visible;
+    if (visible && !this.trophyAttached && !this.trophyLoading) {
+      if (this.assets.models.props.lagoon_trophy) {
+        this.attachTrophy(this.assets.models.props.lagoon_trophy);
+      } else {
+        this.trophyLoading = true;
+        void this.assets
+          .ensureModel("lagoon_trophy")
+          .then((m) => this.attachTrophy(m))
+          .finally(() => {
+            this.trophyLoading = false;
+          });
+      }
+    }
+  }
+
   public setVenue(venueId: VenueId): void {
     this.activeVenue = venueId;
     const isCoastal = venueId === "pier" || venueId === "cove" || venueId === "terrace";
     this.pierWorld.visible = isCoastal;
+
+    if (venueId === "cove" && !this.archAttached && !this.archLoading) {
+      if (this.assets.models.venues.coral_cove_arch) {
+        this.attachCoralCoveArch(this.assets.models.venues.coral_cove_arch);
+      } else {
+        this.archLoading = true;
+        void this.assets
+          .ensureModel("coral_cove_arch")
+          .then((m) => this.attachCoralCoveArch(m))
+          .finally(() => {
+            this.archLoading = false;
+          });
+      }
+    }
+    if (venueId === "terrace" && !this.pavAttached && !this.pavLoading) {
+      if (this.assets.models.venues.emerald_pavilion) {
+        this.attachEmeraldPavilion(this.assets.models.venues.emerald_pavilion);
+      } else {
+        this.pavLoading = true;
+        void this.assets
+          .ensureModel("emerald_pavilion")
+          .then((m) => this.attachEmeraldPavilion(m))
+          .finally(() => {
+            this.pavLoading = false;
+          });
+      }
+    }
 
     if (venueId === "classic" && !this.classicBuild) {
       this.classicBuild = buildClassicVenue(this.textures);
@@ -691,28 +787,46 @@ export class VenueManager {
     if (this.cityBuild) this.cityBuild.applyPreset(pr);
   }
 
+  private deformNetGeo(
+    geo: THREE.BufferGeometry,
+    base: Float32Array,
+    t: number,
+    activeHit: boolean,
+    netHit: NetHitState
+  ): void {
+    const p = geo.attributes.position.array as Float32Array;
+    const hx = netHit.x;
+    const hy = netHit.y;
+    const hElapsed = netHit.elapsed * 26.0;
+    const hAmp = netHit.amp;
+    for (let i = 0; i < p.length; i += 3) {
+      let x = base[i];
+      const y = base[i + 1];
+      let z = base[i + 2];
+      const yc = y < 0 ? 0 : y > 1.25 ? 1.25 : y;
+      const k = 0.025 * yc;
+      z += Math.sin(t * 2.2 + x * 1.1 + y * 4.0) * k * 0.45;
+      x += Math.cos(t * 1.7 + y * 5.0) * k * 0.2;
+      if (activeHit) {
+        const dx = x - hx;
+        const dy = y - hy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        z += Math.exp(-d * 1.35) * Math.sin(d * 9.0 - hElapsed) * hAmp * smoothstep(0, 0.18, y);
+      }
+      p[i] = x;
+      p[i + 1] = y;
+      p[i + 2] = z;
+    }
+    geo.attributes.position.needsUpdate = true;
+  }
+
   public animate(t: number, netHit: NetHitState): void {
     // Wind & ball-impact net deformation (full frame-rate on impact, 30Hz during gentle wind)
     const activeHit = netHit.amp > 0.001;
     if (activeHit || this.lastNetAnim < 0 || t - this.lastNetAnim >= 1 / 30) {
       this.lastNetAnim = t;
-      const deform = (geo: THREE.BufferGeometry, base: Float32Array) => {
-        const p = geo.attributes.position.array as Float32Array;
-        for (let i = 0; i < p.length; i += 3) {
-          let x = base[i], y = base[i + 1], z = base[i + 2];
-          const k = 0.025 * clamp(y, 0, 1.25);
-          z += Math.sin(t * 2.2 + x * 1.1 + y * 4.0) * k * 0.45;
-          x += Math.cos(t * 1.7 + y * 5.0) * k * 0.2;
-          if (activeHit) {
-            const d = Math.hypot(x - netHit.x, y - netHit.y);
-            z += Math.exp(-d * 1.35) * Math.sin(d * 9.0 - netHit.elapsed * 26.0) * netHit.amp * smoothstep(0, 0.18, y);
-          }
-          p[i] = x; p[i + 1] = y; p[i + 2] = z;
-        }
-        geo.attributes.position.needsUpdate = true;
-      };
-      deform(this.netGeo, this.netBase);
-      deform(this.tapeGeo, this.tapeBase);
+      this.deformNetGeo(this.netGeo, this.netBase, t, activeHit, netHit);
+      this.deformNetGeo(this.tapeGeo, this.tapeBase, t, activeHit, netHit);
     }
 
     if (this.pierWorld.visible) {

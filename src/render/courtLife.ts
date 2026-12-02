@@ -382,10 +382,11 @@ export class CourtLife {
         const dx = fx - s.x;
         const dz = fz - s.z;
         let look = Math.atan2(dx, dz) - s.yaw;
-        look = Math.atan2(Math.sin(look), Math.cos(look));
+        if (look > Math.PI) look -= TAU;
+        else if (look < -Math.PI) look += TAU;
         const k = Math.min(1, stepDt * (3.2 + s.seed * 4.0));
         s.look += (clamp(look, -1.1, 1.1) - s.look) * k;
-        const targetNod = clamp(-Math.atan2(fy - s.y - 0.7, Math.hypot(dx, dz)) * 0.6, -0.35, 0.25) + s.lean;
+        const targetNod = clamp(-Math.atan2(fy - s.y - 0.7, Math.sqrt(dx * dx + dz * dz)) * 0.6, -0.35, 0.25) + s.lean;
         s.nod += (targetNod - s.nod) * k;
 
         tr.makeTranslation(0, 0.56, 0);
@@ -424,9 +425,14 @@ export class CourtLife {
       armLIm.instanceMatrix.needsUpdate = true;
     }
 
-    poseSeatedUmpire(this.umpireRig, ball, cheer, t);
-    for (const bk of this.ballKids) {
-      poseBallKid(bk.rig, ball, ball.live, t, bk.seed);
+    if (this.umpireRig.root.visible) {
+      poseSeatedUmpire(this.umpireRig, ball, cheer, t);
+    }
+    for (let i = 0; i < this.ballKids.length; i++) {
+      const bk = this.ballKids[i];
+      if (bk.rig.root.visible) {
+        poseBallKid(bk.rig, ball, ball.live, t, bk.seed);
+      }
     }
   }
 }

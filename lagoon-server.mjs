@@ -16,6 +16,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const PORT = Number(process.argv[2]) || 8765;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +44,8 @@ const MIME = {
 };
 
 const IMMUTABLE_EXTS = new Set([".glb", ".gltf", ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".svg"]);
+const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".glb", ".gltf"]);
+const STATIC_CACHE = new Map(); // fp -> { raw, gz, etag, ctype, cache, mtimeMs, size }
 
 function ipRank(ip) {
   if (ip.startsWith("192.168.")) return 0;
@@ -407,16 +410,71 @@ function resolveDistFile(rawUrl) {
   return null;
 }
 
+function getCachedAsset(fp, distReal) {
+  let st;
+  try {
+    st = fs.statSync(fp);
+    if (!st.isFile()) return null;
+  } catch {
+    STATIC_CACHE.delete(fp);
+    return null;
+  }
+  const prev = STATIC_CACHE.get(fp);
+  if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+    return prev;
+  }
+  const raw = fs.readFileSync(fp);
+  const ext = path.extname(fp).toLowerCase();
+  const ctype = MIME[ext] || "application/octet-stream";
+  const relPosix = path.relative(distReal, fp).split(path.sep).join("/");
+  const isHashedAsset = relPosix.startsWith("assets/");
+  const cache = isHashedAsset
+    ? "public, max-age=31536000, immutable"
+    : IMMUTABLE_EXTS.has(ext)
+      ? "public, max-age=86400"
+      : "no-cache";
+  let gz = null;
+  if (COMPRESSIBLE_EXTS.has(ext) && raw.length >= 256) {
+    const comp = zlib.gzipSync(raw, { level: 6 });
+    if (comp.length < raw.length) gz = comp;
+  }
+  const etag = `"${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+  const entry = { raw, gz, etag, ctype, cache, mtimeMs: st.mtimeMs, size: st.size };
+  STATIC_CACHE.set(fp, entry);
+  return entry;
+}
+
 const server = http.createServer((req, res) => {
+  const distReal = fs.existsSync(DIST) ? fs.realpathSync(DIST) : path.resolve(DIST);
   const fp = resolveDistFile(req.url || "/");
   if (fp) {
-    const ext = path.extname(fp).toLowerCase();
-    const ctype = MIME[ext] || "application/octet-stream";
-    const cache = IMMUTABLE_EXTS.has(ext) ? "public, max-age=86400" : "no-store";
-    const body = fs.readFileSync(fp);
-    res.writeHead(200, { "Content-Type": ctype, "Content-Length": body.length, "Cache-Control": cache });
-    res.end(body);
-    return;
+    const entry = getCachedAsset(fp, distReal);
+    if (entry) {
+      const inm = req.headers["if-none-match"];
+      if (typeof inm === "string" && (inm === entry.etag || inm.split(",").some((t) => t.trim() === entry.etag))) {
+        res.writeHead(304, {
+          ETag: entry.etag,
+          "Cache-Control": entry.cache,
+          Vary: "Accept-Encoding",
+        });
+        res.end();
+        return;
+      }
+      const ae = typeof req.headers["accept-encoding"] === "string" ? req.headers["accept-encoding"] : "";
+      const useGz = entry.gz !== null && /\bgzip\b/i.test(ae);
+      const body = useGz ? entry.gz : entry.raw;
+      const headers = {
+        "Content-Type": entry.ctype,
+        "Content-Length": body.length,
+        "Cache-Control": entry.cache,
+        ETag: entry.etag,
+        Vary: "Accept-Encoding",
+      };
+      if (useGz) headers["Content-Encoding"] = "gzip";
+      res.writeHead(200, headers);
+      res.end(req.method === "HEAD" ? undefined : body);
+      return;
+    }
   }
   if (!fs.existsSync(path.join(DIST, "index.html"))) {
     const body = Buffer.from("Lagoon Open build not found in ./dist/. Run 'npm install && npm run build' first.");

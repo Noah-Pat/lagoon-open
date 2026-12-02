@@ -5,6 +5,61 @@ const MAX_FRAMES = 480; // ~4s at 120Hz or ~8s at 60Hz
 const REPLAY_CLIP_SIM_SEC = 2.4;
 const REPLAY_SPEED = 0.52; // Smooth 52% broadcast slow-motion at full monitor FPS (60/120/144Hz)
 
+function mkEmptyPlayerSnap(): ReplayPlayerSnap {
+  return {
+    slot: 0,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    swingT: 0,
+    swingDur: 0,
+    swingType: "fh",
+    diveT: 0,
+    diveDir: 0,
+    lungeT: 0,
+    lungeDir: 0,
+    tossArm: 0,
+    emoteT: 0,
+    emote: "win",
+  };
+}
+
+function mkEmptyFrame(): ReplayFrame {
+  return {
+    t: 0,
+    bx: 0,
+    by: 0,
+    bz: 0,
+    bvis: false,
+    brocket: false,
+    bcrit: false,
+    btag: "drive",
+    brotX: 0,
+    brotY: 0,
+    brotZ: 0,
+    players: [],
+  };
+}
+
+function copyPlayerSnap(dst: ReplayPlayerSnap, src: PlayerState | ReplayPlayerSnap): void {
+  dst.slot = src.slot;
+  dst.x = src.x;
+  dst.z = src.z;
+  dst.vx = src.vx;
+  dst.vz = src.vz;
+  dst.swingT = src.swingT;
+  dst.swingDur = src.swingDur;
+  dst.swingType = src.swingType;
+  dst.diveT = src.diveT;
+  dst.diveDir = src.diveDir;
+  dst.lungeT = src.lungeT;
+  dst.lungeDir = src.lungeDir;
+  dst.tossArm = src.tossArm;
+  dst.emoteT = src.emoteT;
+  dst.emote = src.emote;
+}
+
 function lerpPlayer(a: ReplayPlayerSnap, b: ReplayPlayerSnap, u: number): ReplayPlayerSnap {
   const sameSwing = a.swingType === b.swingType && b.swingT >= a.swingT;
   const sameDive = a.diveDir === b.diveDir && b.diveT >= a.diveT;
@@ -12,25 +67,28 @@ function lerpPlayer(a: ReplayPlayerSnap, b: ReplayPlayerSnap, u: number): Replay
   const sameEmote = a.emote === b.emote && b.emoteT >= a.emoteT;
   return {
     slot: a.slot,
-    x: lerp(a.x, b.x, u),
-    z: lerp(a.z, b.z, u),
-    vx: lerp(a.vx, b.vx, u),
-    vz: lerp(a.vz, b.vz, u),
-    swingT: sameSwing ? lerp(a.swingT, b.swingT, u) : a.swingT,
-    swingDur: sameSwing ? lerp(a.swingDur, b.swingDur, u) : a.swingDur,
+    x: a.x + (b.x - a.x) * u,
+    z: a.z + (b.z - a.z) * u,
+    vx: a.vx + (b.vx - a.vx) * u,
+    vz: a.vz + (b.vz - a.vz) * u,
+    swingT: sameSwing ? a.swingT + (b.swingT - a.swingT) * u : a.swingT,
+    swingDur: sameSwing ? a.swingDur + (b.swingDur - a.swingDur) * u : a.swingDur,
     swingType: a.swingType,
-    diveT: sameDive ? lerp(a.diveT, b.diveT, u) : a.diveT,
+    diveT: sameDive ? a.diveT + (b.diveT - a.diveT) * u : a.diveT,
     diveDir: a.diveDir,
-    lungeT: sameLunge ? lerp(a.lungeT, b.lungeT, u) : a.lungeT,
+    lungeT: sameLunge ? a.lungeT + (b.lungeT - a.lungeT) * u : a.lungeT,
     lungeDir: a.lungeDir,
-    tossArm: lerp(a.tossArm, b.tossArm, u),
-    emoteT: sameEmote ? lerp(a.emoteT, b.emoteT, u) : a.emoteT,
+    tossArm: a.tossArm + (b.tossArm - a.tossArm) * u,
+    emoteT: sameEmote ? a.emoteT + (b.emoteT - a.emoteT) * u : a.emoteT,
     emote: a.emote,
   };
 }
 
 export class ReplaySystem {
+  // Zero-GC O(1) circular ring buffer: slots are allocated lazily up to MAX_FRAMES and recycled in place
   private ring: ReplayFrame[] = [];
+  private head = 0;
+  private count = 0;
   private simTime = 0;
 
   public active = false;
@@ -52,7 +110,8 @@ export class ReplaySystem {
   };
 
   public clearBuffer(): void {
-    this.ring.length = 0;
+    this.head = 0;
+    this.count = 0;
     this.simTime = 0;
   }
 
@@ -61,53 +120,62 @@ export class ReplaySystem {
     // Advance monotonic simulation clock so live slow-mo never creates double-slow-mo stutter!
     this.simTime += dt;
 
-    const snap: ReplayFrame = {
-      t: this.simTime,
-      bx: ball.x,
-      by: ball.y,
-      bz: ball.z,
-      bvis: ball.visible,
-      brocket: ball.rocket,
-      bcrit: ball.crit,
-      btag: ball.shotTag,
-      brotX: ball.rotX,
-      brotY: ball.rotY,
-      brotZ: ball.rotZ,
-      players: players.map((p) => ({
-        slot: p.slot,
-        x: p.x,
-        z: p.z,
-        vx: p.vx,
-        vz: p.vz,
-        swingT: p.swingT,
-        swingDur: p.swingDur,
-        swingType: p.swingType,
-        diveT: p.diveT,
-        diveDir: p.diveDir,
-        lungeT: p.lungeT,
-        lungeDir: p.lungeDir,
-        tossArm: p.tossArm,
-        emoteT: p.emoteT,
-        emote: p.emote,
-      })),
-    };
+    let writeIdx: number;
+    if (this.count < MAX_FRAMES) {
+      writeIdx = (this.head + this.count) % MAX_FRAMES;
+      this.count++;
+    } else {
+      writeIdx = this.head;
+      this.head = (this.head + 1) % MAX_FRAMES;
+    }
 
-    this.ring.push(snap);
-    if (this.ring.length > MAX_FRAMES) {
-      this.ring.shift();
+    let snap = this.ring[writeIdx];
+    if (!snap) {
+      snap = mkEmptyFrame();
+      this.ring[writeIdx] = snap;
+    }
+
+    snap.t = this.simTime;
+    snap.bx = ball.x;
+    snap.by = ball.y;
+    snap.bz = ball.z;
+    snap.bvis = ball.visible;
+    snap.brocket = ball.rocket;
+    snap.bcrit = ball.crit;
+    snap.btag = ball.shotTag;
+    snap.brotX = ball.rotX;
+    snap.brotY = ball.rotY;
+    snap.brotZ = ball.rotZ;
+
+    const pLen = players.length;
+    const dstPlayers = snap.players;
+    while (dstPlayers.length < pLen) dstPlayers.push(mkEmptyPlayerSnap());
+    if (dstPlayers.length > pLen) dstPlayers.length = pLen;
+    for (let i = 0; i < pLen; i++) {
+      copyPlayerSnap(dstPlayers[i], players[i]);
     }
   }
 
   public triggerReplay(label: string): boolean {
-    if (this.ring.length < 18) return false;
-    const endT = this.ring[this.ring.length - 1].t;
+    if (this.count < 18) return false;
+    const lastSlot = (this.head + this.count - 1) % MAX_FRAMES;
+    const endT = this.ring[lastSlot].t;
     const startT = endT - REPLAY_CLIP_SIM_SEC;
-    let startIdx = 0;
-    while (startIdx < this.ring.length - 2 && this.ring[startIdx].t < startT) {
-      startIdx++;
+
+    let startOffset = 0;
+    while (startOffset < this.count - 2) {
+      const f = this.ring[(this.head + startOffset) % MAX_FRAMES];
+      if (f.t >= startT) break;
+      startOffset++;
     }
-    this.playbackFrames = this.ring.slice(startIdx);
-    if (this.playbackFrames.length < 2) return false;
+
+    const outLen = this.count - startOffset;
+    if (outLen < 2) return false;
+    this.playbackFrames.length = outLen;
+    for (let i = 0; i < outLen; i++) {
+      this.playbackFrames[i] = this.ring[(this.head + startOffset + i) % MAX_FRAMES];
+    }
+
     this.active = true;
     this.label = label;
     this.playIdx = 0;
@@ -137,8 +205,19 @@ export class ReplaySystem {
     const span = Math.max(1e-6, b.t - a.t);
     const u = clamp((this.playSimTime - a.t) / span, 0, 1);
 
-    const ballJump = Math.hypot(b.bx - a.bx, b.by - a.by, b.bz - a.bz) > 3.0;
+    const dx = b.bx - a.bx;
+    const dy = b.by - a.by;
+    const dz = b.bz - a.bz;
+    const ballJump = dx * dx + dy * dy + dz * dz > 9.0;
     const interpBall = a.bvis && b.bvis && !ballJump;
+
+    const pLen = a.players.length;
+    const players: ReplayPlayerSnap[] = new Array(pLen);
+    for (let i = 0; i < pLen; i++) {
+      const pa = a.players[i];
+      const pb = b.players[i];
+      players[i] = pb && pb.slot === pa.slot ? lerpPlayer(pa, pb, u) : pa;
+    }
 
     return {
       t: this.playSimTime,
@@ -152,32 +231,27 @@ export class ReplaySystem {
       brotX: interpBall ? lerp(a.brotX, b.brotX, u) : a.brotX,
       brotY: interpBall ? lerp(a.brotY, b.brotY, u) : a.brotY,
       brotZ: interpBall ? lerp(a.brotZ, b.brotZ, u) : a.brotZ,
-      players: a.players.map((pa, idx) => {
-        const pb = b.players[idx];
-        return pb && pb.slot === pa.slot ? lerpPlayer(pa, pb, u) : pa;
-      }),
+      players,
     };
   }
 
   public stopReplay(): void {
     this.active = false;
-    this.playbackFrames = [];
+    this.playbackFrames.length = 0;
     this.playIdx = 0;
     this.playTimer = 0;
     this.playSimTime = 0;
   }
 
   public triggerHawkEye(x: number, z: number, isIn: boolean, distMeters: number, lineLabel: string): void {
-    this.hawkeye = {
-      active: true,
-      timer: 0,
-      duration: 2.15,
-      x,
-      z,
-      isIn,
-      distCm: Math.max(0.1, Math.round(distMeters * 1000) / 10),
-      lineLabel,
-    };
+    this.hawkeye.active = true;
+    this.hawkeye.timer = 0;
+    this.hawkeye.duration = 2.15;
+    this.hawkeye.x = x;
+    this.hawkeye.z = z;
+    this.hawkeye.isIn = isIn;
+    this.hawkeye.distCm = Math.max(0.1, Math.round(distMeters * 1000) / 10);
+    this.hawkeye.lineLabel = lineLabel;
   }
 
   public stepHawkEye(dt: number): boolean {

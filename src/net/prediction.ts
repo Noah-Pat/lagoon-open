@@ -109,42 +109,97 @@ export function fastForwardBall(
   return events;
 }
 
+function writeBallSnapshot(dst: BallSnapshot, b: BallState): void {
+  dst.x = b.x; dst.y = b.y; dst.z = b.z;
+  dst.vx = b.vx; dst.vy = b.vy; dst.vz = b.vz;
+  dst.wx = b.w.x; dst.wy = b.w.y; dst.wz = b.w.z;
+  dst.visible = b.visible;
+  dst.live = b.live;
+  dst.serve = b.serve;
+  dst.netted = b.netted;
+  dst.touched = b.touched;
+  dst.lastHitter = b.lastHitter;
+  dst.lastSlot = b.lastSlot;
+  dst.bounceCount = b.bounceCount;
+  dst.mph = b.mph;
+  dst.rocket = b.rocket;
+  dst.crit = b.crit;
+  dst.shotTag = b.shotTag;
+  dst.splashed = b.splashed;
+}
+
 /**
  * Host-side 60Hz state history ring buffer enabling lag-compensated hit registration
  * so remote guests with 50-120ms ping get fair sweet-spot timing windows.
+ * Uses a zero-GC O(1) circular buffer mutating slots in place.
  */
 export class StateHistoryRing {
-  private frames: HistoryFrame[] = [];
+  private ring: HistoryFrame[] = [];
+  private head = 0;
+  private count = 0;
 
   public push(tick: number, ball: BallState, players: PlayerState[]): void {
-    const snap: HistoryFrame = {
-      tick,
-      ball: snapshotBall(ball),
-      players: players.map((p) => ({ x: p.x, z: p.z, handedness: p.handedness, diveT: p.diveT })),
-    };
-    const last = this.frames[this.frames.length - 1];
-    if (last && last.tick === tick) {
-      this.frames[this.frames.length - 1] = snap;
+    let slotIdx: number;
+    if (this.count > 0) {
+      const lastIdx = (this.head + this.count - 1) % MAX_HISTORY_FRAMES;
+      if (this.ring[lastIdx].tick === tick) {
+        slotIdx = lastIdx;
+      } else if (this.count < MAX_HISTORY_FRAMES) {
+        slotIdx = (this.head + this.count) % MAX_HISTORY_FRAMES;
+        this.count++;
+      } else {
+        slotIdx = this.head;
+        this.head = (this.head + 1) % MAX_HISTORY_FRAMES;
+      }
+    } else {
+      slotIdx = 0;
+      this.head = 0;
+      this.count = 1;
+    }
+
+    let frame = this.ring[slotIdx];
+    if (!frame) {
+      frame = {
+        tick,
+        ball: snapshotBall(ball),
+        players: players.map((p) => ({ x: p.x, z: p.z, handedness: p.handedness, diveT: p.diveT })),
+      };
+      this.ring[slotIdx] = frame;
       return;
     }
-    this.frames.push(snap);
-    if (this.frames.length > MAX_HISTORY_FRAMES) {
-      this.frames.shift();
+
+    frame.tick = tick;
+    writeBallSnapshot(frame.ball, ball);
+    const dstP = frame.players;
+    const pLen = players.length;
+    while (dstP.length < pLen) {
+      dstP.push({ x: 0, z: 0, handedness: "right", diveT: 0 });
+    }
+    if (dstP.length > pLen) dstP.length = pLen;
+    for (let i = 0; i < pLen; i++) {
+      const p = players[i];
+      const dp = dstP[i];
+      dp.x = p.x;
+      dp.z = p.z;
+      dp.handedness = p.handedness;
+      dp.diveT = p.diveT;
     }
   }
 
   public latestTick(): number {
-    return this.frames.length ? this.frames[this.frames.length - 1].tick : 0;
+    if (this.count === 0) return 0;
+    return this.ring[(this.head + this.count - 1) % MAX_HISTORY_FRAMES].tick;
   }
 
   public lookup(targetTick: number): { frame: HistoryFrame; rewindTicks: number } | null {
-    if (this.frames.length === 0) return null;
-    const latest = this.frames[this.frames.length - 1].tick;
+    if (this.count === 0) return null;
+    const latest = this.ring[(this.head + this.count - 1) % MAX_HISTORY_FRAMES].tick;
     const clamped = clamp(Math.round(targetTick), latest - MAX_REWIND_TICKS, latest);
-    let chosen = this.frames[0];
-    for (let i = this.frames.length - 1; i >= 0; i--) {
-      if (this.frames[i].tick <= clamped) {
-        chosen = this.frames[i];
+    let chosen = this.ring[this.head];
+    for (let i = this.count - 1; i >= 0; i--) {
+      const f = this.ring[(this.head + i) % MAX_HISTORY_FRAMES];
+      if (f.tick <= clamped) {
+        chosen = f;
         break;
       }
     }
@@ -152,7 +207,8 @@ export class StateHistoryRing {
   }
 
   public clear(): void {
-    this.frames.length = 0;
+    this.head = 0;
+    this.count = 0;
   }
 }
 
@@ -223,7 +279,10 @@ export class SwingPredictor {
       fastForwardBall(ext, halfRttSec, venue, true);
     }
 
-    const posErr = Math.hypot(ext.x - localBall.x, ext.y - localBall.y, ext.z - localBall.z);
+    const dxE = ext.x - localBall.x;
+    const dyE = ext.y - localBall.y;
+    const dzE = ext.z - localBall.z;
+    const posErr = Math.sqrt(dxE * dxE + dyE * dyE + dzE * dzE);
     const sameHitter = ext.lastHitter === pred.predictedHitter;
     const hitAgreed = pred.predictedHit ? sameHitter && ext.live : !localBall.live || sameHitter;
 
