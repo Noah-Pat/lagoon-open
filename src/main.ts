@@ -20,10 +20,14 @@ async function boot() {
   const settings = loadSettings();
   const hud = new HudController();
 
-  // Preload Blender 5.3 .glb hero models (offline bundled in dist/models/)
+  // Preload essential Blender 5.3 .glb hero models upfront; defer non-active venue/unlock GLBs to idle prefetch
   const assets = new AssetManager();
   try {
-    await assets.loadAll((pct, label) => hud.setBootProgress(pct, label));
+    const extraEssential =
+      career.avatar.racket && career.avatar.racket !== "classic" && career.avatar.racket !== "coral"
+        ? ([`racket_${career.avatar.racket}`] as const)
+        : [];
+    await assets.loadAll((pct, label) => hud.setBootProgress(pct, label), [...extraEssential]);
   } catch (err) {
     hud.hideBootLoader();
     const detail = err instanceof Error ? err.message : String(err);
@@ -32,6 +36,7 @@ async function boot() {
     return;
   }
   hud.hideBootLoader();
+  assets.prefetchDeferred();
 
   let renderer: GameRenderer;
   try {

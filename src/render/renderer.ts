@@ -55,6 +55,16 @@ const TUNE = {
   bloomThreshold: 0.92,
 };
 
+const RING_HE_IN: RGB = [0.22, 0.98, 0.56];
+const RING_HE_OUT: RGB = [1.0, 0.28, 0.18];
+const RING_AIM_P1: RGB = [1.0, 0.86, 0.25];
+const RING_AIM_P2: RGB = [0.40, 0.92, 0.96];
+const RING_SWEET: RGB = [1.0, 0.90, 0.26];
+const RING_DIVE: RGB = [1.0, 0.48, 0.22];
+const RING_NEAR: RGB = [0.35, 0.94, 0.88];
+const RING_WHITE: RGB = [1.0, 1.0, 1.0];
+const RING_TOSS: RGB = [1.0, 0.90, 0.28];
+
 const SKY_VS = `varying vec3 vDir;
 void main(){vec4 wp=modelMatrix*vec4(position,1.0);vDir=wp.xyz-cameraPosition;gl_Position=projectionMatrix*viewMatrix*wp;gl_Position.z=gl_Position.w;}`;
 
@@ -358,6 +368,8 @@ export class GameRenderer {
   private _sunP = new THREE.Vector3();
   private _fwd = new THREE.Vector3();
   private _projV = new THREE.Vector3();
+  private _smashCue = { x: 0, z: 0 };
+  private _serveTarget = { x: 0, z: 0, r: 0 };
   private maxAniso: number;
 
   constructor(private canvas: HTMLCanvasElement, private assets: AssetManager, initialQual = 0) {
@@ -1231,16 +1243,14 @@ export class GameRenderer {
       this.applyPreset(preset);
       this.renderer.shadowMap.needsUpdate = true;
     }
-    // Cap shadow map re-rasterization to 60Hz (every frame on 60Hz displays; saves 50% shadow GPU load on 120Hz+ displays!)
-    if (this.lastShadowTime < 0 || now - this.lastShadowTime >= 1 / 62) {
+    // Cap shadow map re-rasterization to 60Hz (and skip completely while paused!)
+    if (!game.paused && (this.lastShadowTime < 0 || now - this.lastShadowTime >= 1 / 62)) {
       this.lastShadowTime = now;
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    this.venues.trophyDisplay.visible = trophyCeremony;
-    if (this.venues.trainingBasket) {
-      this.venues.trainingBasket.visible = game.mode === "training";
-    }
+    this.venues.setTrophyVisible(trophyCeremony);
+    this.venues.setTrainingBasketVisible(game.mode === "training");
 
     // Split-Screen 2P viewport mode
     this.setSplit(game.mode === "duo" && game.phase !== "title");
@@ -1281,22 +1291,25 @@ export class GameRenderer {
     this.courtLife.update(now, crowdCheer, crowdHop, ball);
 
     // Training target rings
-    this.ringMeshes.forEach((m) => (m.visible = false));
+    for (let i = 0; i < this.ringMeshes.length; i++) this.ringMeshes[i].visible = false;
     if (game.mode === "training" && training.drill === "rings") {
-      training.rings.forEach((rg, i) => {
+      for (let i = 0; i < training.rings.length; i++) {
+        const rg = training.rings[i];
         const m = this.ringMeshes[i];
-        if (!m || !rg.active) return;
+        if (!m || !rg.active) continue;
         const pulse = 1 + Math.sin(now * 6 + rg.seed) * 0.06;
         m.visible = true;
         m.position.set(rg.x, rg.y, rg.z);
         m.rotation.set(0, Math.sin(now * 1.8 + rg.seed) * 0.18, 0);
         m.scale.setScalar(rg.r * pulse);
-        const c = rg.gold ? [1.0, 0.86, 0.20] : [0.22, 0.94, 0.96];
+        const rC = rg.gold ? 1.0 : 0.22;
+        const gC = rg.gold ? 0.86 : 0.94;
+        const bC = rg.gold ? 0.20 : 0.96;
         const mat = m.material as THREE.MeshStandardMaterial;
-        mat.color.setRGB(c[0], c[1], c[2]);
-        mat.emissive.setRGB(c[0], c[1], c[2]);
+        mat.color.setRGB(rC, gC, bC);
+        mat.emissive.setRGB(rC, gC, bC);
         mat.emissiveIntensity = rg.gold ? 3.4 : 2.5;
-      });
+      }
     }
 
     // Overhead smash cue position
@@ -1312,15 +1325,20 @@ export class GameRenderer {
       ball.z > NET - 5.2 &&
       !replay.active
     ) {
-      smashCuePos = { x: ball.x, z: ball.z };
+      this._smashCue.x = ball.x;
+      this._smashCue.z = ball.z;
+      smashCuePos = this._smashCue;
     }
 
     const venueDef = VENUES[venueId];
     const overDeck = isOverDeck(ball.x, ball.z, venueDef);
-    const serveTarget =
-      game.mode === "training" && training.drill === "serve" && training.serveTarget
-        ? { x: training.serveTarget.x, z: training.serveTarget.z, r: training.serveTarget.r }
-        : null;
+    let serveTarget: { x: number; z: number; r: number } | null = null;
+    if (game.mode === "training" && training.drill === "serve" && training.serveTarget) {
+      this._serveTarget.x = training.serveTarget.x;
+      this._serveTarget.z = training.serveTarget.z;
+      this._serveTarget.r = training.serveTarget.r;
+      serveTarget = this._serveTarget;
+    }
 
     // VFX (grounded ball shadow, smash star, rings, splash ripples, trails, particles)
     this.vfx.renderVfx(
@@ -1340,24 +1358,22 @@ export class GameRenderer {
         // Incoming bounce target + sweet-spot timing ring + toss apex flash + Hawk-Eye highlight
         if (replay.hawkeye.active) {
           const he = replay.hawkeye;
-          const col: RGB = he.isIn ? [0.22, 0.98, 0.56] : [1.0, 0.28, 0.18];
-          this.vfx.drawRing(he.x, 0.032, he.z, 0.26 + Math.sin(now * 14) * 0.04, col, 0.96, 0.65, 1);
+          this.vfx.drawRing(he.x, 0.032, he.z, 0.26 + Math.sin(now * 14) * 0.04, he.isIn ? RING_HE_IN : RING_HE_OUT, 0.96, 0.65, 1);
         }
         if (!isSpectator && !replay.active && ball.visible && ball.live && ball.lastHitter === 1 && (game.phase === "rally" || game.phase === "training")) {
-          const activeNear =
-            focusSlot === 0 &&
-            game.config.discipline === "doubles" && visibleSlots[2] &&
-            Math.hypot(ball.x - players[2].x, ball.z - players[2].z) < Math.hypot(ball.x - focusP.x, ball.z - focusP.z) &&
-            game.mode !== "net"
-              ? players[2]
-              : focusP;
+          let activeNear = focusP;
+          if (focusSlot === 0 && game.config.discipline === "doubles" && visibleSlots[2] && game.mode !== "net") {
+            const d2x = ball.x - players[2].x, d2z = ball.z - players[2].z;
+            const d0x = ball.x - focusP.x, d0z = ball.z - focusP.z;
+            if (d2x * d2x + d2z * d2z < d0x * d0x + d0z * d0z) activeNear = players[2];
+          }
           if (activeNear.aimTarget && ball.bounceCount === 0 && activeNear.aimTarget.z < NET) {
             this.vfx.drawRing(
               activeNear.aimTarget.x,
               0.024,
               activeNear.aimTarget.z,
               0.34 + Math.sin(now * 14) * 0.05,
-              [1.0, 0.86, 0.25],
+              RING_AIM_P1,
               0.76,
               0.74,
               0
@@ -1368,13 +1384,13 @@ export class GameRenderer {
           if (dz > -1.1 && dz < 3.6 && dx < 3.5) {
             const inSweet = Math.abs(dz - 0.26) < 0.42 && dx <= 2.25;
             const inDive = dx > 2.25 && dx <= 3.45;
-            const rCol: RGB = inSweet
-              ? [1.0, 0.90, 0.26]
+            const rCol = inSweet
+              ? RING_SWEET
               : inDive
-              ? [1.0, 0.48, 0.22]
+              ? RING_DIVE
               : dz < 1.85
-              ? [0.35, 0.94, 0.88]
-              : [1.0, 1.0, 1.0];
+              ? RING_NEAR
+              : RING_WHITE;
             this.vfx.drawRing(
               activeNear.x,
               0.026,
@@ -1390,14 +1406,14 @@ export class GameRenderer {
         if (!isSpectator && !replay.active && game.mode === "duo" && ball.visible && ball.live && ball.lastHitter === 0 && game.phase === "rally") {
           const p2 = players[1];
           if (p2.aimTarget && ball.bounceCount === 0 && p2.aimTarget.z > NET) {
-            this.vfx.drawRing(p2.aimTarget.x, 0.024, p2.aimTarget.z, 0.34 + Math.sin(now * 14) * 0.05, [0.40, 0.92, 0.96], 0.76, 0.74, 0);
+            this.vfx.drawRing(p2.aimTarget.x, 0.024, p2.aimTarget.z, 0.34 + Math.sin(now * 14) * 0.05, RING_AIM_P2, 0.76, 0.74, 0);
           }
           const dz2 = p2.z - ball.z;
           const dx2 = Math.abs(ball.x - p2.x);
           if (dz2 > -1.1 && dz2 < 3.6 && dx2 < 3.5) {
             const inSweet = Math.abs(dz2 - 0.26) < 0.42 && dx2 <= 2.25;
             const inDive = dx2 > 2.25 && dx2 <= 3.45;
-            const rCol: RGB = inSweet ? [1.0, 0.90, 0.26] : inDive ? [1.0, 0.48, 0.22] : dz2 < 1.85 ? [0.35, 0.94, 0.88] : [1.0, 1.0, 1.0];
+            const rCol = inSweet ? RING_SWEET : inDive ? RING_DIVE : dz2 < 1.85 ? RING_NEAR : RING_WHITE;
             this.vfx.drawRing(p2.x, 0.026, p2.z - 0.25, clamp(0.45 + Math.abs(dz2 - 0.26) * 0.24, 0.45, 1.25), rCol, inSweet ? 0.94 : 0.48, 0.78, inSweet ? 1 : 0);
           }
         }
@@ -1405,7 +1421,7 @@ export class GameRenderer {
           const dtA = Math.abs(game.tossT - TOSS_VY / G);
           if (dtA < 0.16) {
             const k = 1 - dtA / 0.16;
-            this.vfx.drawRing(ball.x, 0.026, ball.z, 0.25 + k * 0.45, [1.0, 0.90, 0.28], k * 0.88, 0.72, 1);
+            this.vfx.drawRing(ball.x, 0.026, ball.z, 0.25 + k * 0.45, RING_TOSS, k * 0.88, 0.72, 1);
           }
         }
       }

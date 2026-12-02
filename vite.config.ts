@@ -8,7 +8,15 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
+    target: "es2022",
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/three/")) return "vendor-three";
+        },
+      },
+    },
   },
 });

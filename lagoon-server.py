@@ -14,6 +14,7 @@ Stop it with Ctrl+C (or close the window).
 """
 import base64
 import collections
+import gzip
 import hashlib
 import json
 import mimetypes
@@ -55,6 +56,10 @@ next_cid = 1
 signal_rooms = {}  # code -> {"next_seq": int, "peers": {peer_id: (Client, is_host)}}
 signal_lock = threading.Lock()
 print_lock = threading.Lock()
+static_cache = {}  # fp -> (mtime_ns, size, raw, gz, etag, ctype, cache)
+static_cache_lock = threading.Lock()
+COMPRESSIBLE_EXTS = {".html", ".js", ".mjs", ".css", ".json", ".svg", ".glb", ".gltf"}
+IMMUTABLE_EXTS = {".glb", ".gltf", ".woff2", ".woff", ".png", ".jpg", ".jpeg", ".svg"}
 
 
 def log(msg):
@@ -433,27 +438,80 @@ def resolve_dist_file(url_path):
     return None
 
 
-def serve_http(sock, path):
+def get_cached_asset(fp):
+    try:
+        st = os.stat(fp)
+    except OSError:
+        with static_cache_lock:
+            static_cache.pop(fp, None)
+        return None
+    with static_cache_lock:
+        entry = static_cache.get(fp)
+        if entry is not None and entry[0] == st.st_mtime_ns and entry[1] == st.st_size:
+            return entry
+    with open(fp, "rb") as f:
+        raw = f.read()
+    ext = os.path.splitext(fp)[1].lower()
+    ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(fp)[0] or "application/octet-stream"
+    dist_real = os.path.realpath(DIST)
+    rel_posix = os.path.relpath(fp, dist_real).replace(os.sep, "/")
+    if rel_posix.startswith("assets/"):
+        cache = "public, max-age=31536000, immutable"
+    elif ext in IMMUTABLE_EXTS:
+        cache = "public, max-age=86400"
+    else:
+        cache = "no-cache"
+    gz = None
+    if ext in COMPRESSIBLE_EXTS and len(raw) >= 256:
+        comp = gzip.compress(raw, compresslevel=6)
+        if len(comp) < len(raw):
+            gz = comp
+    etag = f'"{st.st_size:x}-{st.st_mtime_ns // 1000000:x}"'
+    entry = (st.st_mtime_ns, st.st_size, raw, gz, etag, ctype, cache)
+    with static_cache_lock:
+        static_cache[fp] = entry
+    return entry
+
+
+def serve_http(sock, path, method="GET", hdrs=None):
+    hdrs = hdrs or {}
     fp = resolve_dist_file(path)
-    ext = ""
     if fp:
-        with open(fp, "rb") as f:
-            body = f.read()
-        ext = os.path.splitext(fp)[1].lower()
-        ctype = MIME_EXTRA.get(ext) or mimetypes.guess_type(fp)[0] or "application/octet-stream"
-        status = "200 OK"
-    elif not os.path.isfile(os.path.join(DIST, "index.html")):
+        entry = get_cached_asset(fp)
+        if entry is not None:
+            _, _, raw, gz, etag, ctype, cache = entry
+            inm = hdrs.get("if-none-match", "")
+            if inm and (inm == etag or any(t.strip() == etag for t in inm.split(","))):
+                head = (
+                    "HTTP/1.1 304 Not Modified\r\n"
+                    f"ETag: {etag}\r\nCache-Control: {cache}\r\n"
+                    "Vary: Accept-Encoding\r\nConnection: close\r\n\r\n"
+                )
+                sock.sendall(head.encode("ascii"))
+                return
+            ae = hdrs.get("accept-encoding", "").lower()
+            use_gz = gz is not None and "gzip" in ae
+            body = gz if use_gz else raw
+            enc_hdr = "Content-Encoding: gzip\r\n" if use_gz else ""
+            head = (
+                f"HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
+                f"Cache-Control: {cache}\r\nETag: {etag}\r\nVary: Accept-Encoding\r\n"
+                f"{enc_hdr}Connection: close\r\n\r\n"
+            )
+            sock.sendall(head.encode("ascii") if method == "HEAD" else head.encode("ascii") + body)
+            return
+
+    if not os.path.isfile(os.path.join(DIST, "index.html")):
         body = b"Lagoon Open build not found in ./dist/. Run 'npm install && npm run build' first."
         status, ctype = "503 Service Unavailable", "text/plain; charset=utf-8"
     else:
         body, status, ctype = b"Not found", "404 Not Found", "text/plain"
 
-    cache = "public, max-age=86400" if ext in (".glb", ".gltf", ".woff2", ".woff", ".png", ".jpg", ".svg") else "no-store"
     head = (
         f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
-        f"Cache-Control: {cache}\r\nConnection: close\r\n\r\n"
+        "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
     )
-    sock.sendall(head.encode("ascii") + body)
+    sock.sendall(head.encode("ascii") if method == "HEAD" else head.encode("ascii") + body)
 
 
 def handle(sock, addr):
@@ -467,6 +525,7 @@ def handle(sock, addr):
             return
         lines = head.decode("latin-1").split("\r\n")
         parts = lines[0].split(" ")
+        method = parts[0].upper() if parts else "GET"
         path = parts[1] if len(parts) > 1 else "/"
         hdrs = {}
         for ln in lines[1:]:
@@ -505,7 +564,7 @@ def handle(sock, addr):
             broadcast_sys()
             ws_loop(client, reader)
         else:
-            serve_http(sock, path)
+            serve_http(sock, path, method, hdrs)
     except (OSError, ConnectionError, ValueError, struct.error):
         pass
     finally:

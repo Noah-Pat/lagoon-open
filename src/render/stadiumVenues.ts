@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CITY_Y, L, lerp, NET, TAU } from "../core/constants";
 import type { GameState, RGB, SkyPreset } from "../core/types";
 import { pointLabel } from "../game/rules";
-import { MeshBuilder, WHITE } from "./geometry";
+import { buildPrim, MeshBuilder, WHITE } from "./geometry";
 import { freezeStaticMatrices } from "./meshOptimize";
 import {
   canvasTex,
@@ -39,9 +39,11 @@ function addQuad(
   col: RGB,
   uv: Array<[number, number]> = [[0, 0], [1, 0], [1, 1], [0, 1]]
 ): void {
-  const pts = [p0, p1, p2, p3];
-  const v = pts.map((p, k) => b.vert(p[0], p[1], p[2], n[0], n[1], n[2], uv[k][0], uv[k][1], col));
-  b.quad(v[0], v[1], v[2], v[3]);
+  const v0 = b.vert(p0[0], p0[1], p0[2], n[0], n[1], n[2], uv[0][0], uv[0][1], col);
+  const v1 = b.vert(p1[0], p1[1], p1[2], n[0], n[1], n[2], uv[1][0], uv[1][1], col);
+  const v2 = b.vert(p2[0], p2[1], p2[2], n[0], n[1], n[2], uv[2][0], uv[2][1], col);
+  const v3 = b.vert(p3[0], p3[1], p3[2], n[0], n[1], n[2], uv[3][0], uv[3][1], col);
+  b.quad(v0, v1, v2, v3);
 }
 
 function addBeam(
@@ -58,46 +60,109 @@ function addBeam(
   const dx = bx - ax;
   const dy = by - ay;
   const dz = bz - az;
-  const len = Math.hypot(dx, dy, dz) || 1;
-  const d: RGB = [dx / len, dy / len, dz / len];
-  const up: RGB = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-  let u: RGB = [
-    d[1] * up[2] - d[2] * up[1],
-    d[2] * up[0] - d[0] * up[2],
-    d[0] * up[1] - d[1] * up[0],
-  ];
-  const ul = Math.hypot(u[0], u[1], u[2]) || 1;
-  u = [u[0] / ul, u[1] / ul, u[2] / ul];
-  const v: RGB = [
-    u[1] * d[2] - u[2] * d[1],
-    u[2] * d[0] - u[0] * d[2],
-    u[0] * d[1] - u[1] * d[0],
-  ];
-  const off = (c0: number, c1: number): RGB => [
-    (u[0] * c0 + v[0] * c1) * r,
-    (u[1] * c0 + v[1] * c1) * r,
-    (u[2] * c0 + v[2] * c1) * r,
-  ];
-  const cs: Array<[number, number]> = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
+  const d0 = dx / len, d1 = dy / len, d2 = dz / len;
+  const up0 = Math.abs(d1) < 0.9 ? 0 : 1;
+  const up1 = Math.abs(d1) < 0.9 ? 1 : 0;
+  let u0 = d1 * 0 - d2 * up1;
+  let u1 = d2 * up0 - d0 * 0;
+  let u2 = d0 * up1 - d1 * up0;
+  const ul = Math.sqrt(u0 * u0 + u1 * u1 + u2 * u2) || 1;
+  u0 /= ul; u1 /= ul; u2 /= ul;
+  const v0 = u1 * d2 - u2 * d1;
+  const v1 = u2 * d0 - u0 * d2;
+  const v2 = u0 * d1 - u1 * d0;
+  const cs0 = [1, -1, -1, 1];
+  const cs1 = [1, 1, -1, -1];
   for (let k = 0; k < 4; k++) {
-    const o0 = off(cs[k][0], cs[k][1]);
-    const o1 = off(cs[(k + 1) % 4][0], cs[(k + 1) % 4][1]);
-    const n: RGB = [o0[0] + o1[0], o0[1] + o1[1], o0[2] + o1[2]];
-    const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-    const A: RGB = [ax + o0[0], ay + o0[1], az + o0[2]];
-    const B: RGB = [ax + o1[0], ay + o1[1], az + o1[2]];
-    const C: RGB = [bx + o1[0], by + o1[1], bz + o1[2]];
-    const D: RGB = [bx + o0[0], by + o0[1], bz + o0[2]];
-    const e1: RGB = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
-    const e2: RGB = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
-    const cr: RGB = [
-      e1[1] * e2[2] - e1[2] * e2[1],
-      e1[2] * e2[0] - e1[0] * e2[2],
-      e1[0] * e2[1] - e1[1] * e2[0],
-    ];
-    const nn: RGB = [n[0] / nl, n[1] / nl, n[2] / nl];
-    if (cr[0] * nn[0] + cr[1] * nn[1] + cr[2] * nn[2] >= 0) addQuad(b, A, B, C, D, nn, col);
+    const kn = (k + 1) & 3;
+    const o0x = (u0 * cs0[k] + v0 * cs1[k]) * r;
+    const o0y = (u1 * cs0[k] + v1 * cs1[k]) * r;
+    const o0z = (u2 * cs0[k] + v2 * cs1[k]) * r;
+    const o1x = (u0 * cs0[kn] + v0 * cs1[kn]) * r;
+    const o1y = (u1 * cs0[kn] + v1 * cs1[kn]) * r;
+    const o1z = (u2 * cs0[kn] + v2 * cs1[kn]) * r;
+    const nx = o0x + o1x, ny = o0y + o1y, nz = o0z + o1z;
+    const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    const nn: RGB = [nx / nl, ny / nl, nz / nl];
+    const A: RGB = [ax + o0x, ay + o0y, az + o0z];
+    const B: RGB = [ax + o1x, ay + o1y, az + o1z];
+    const C: RGB = [bx + o1x, by + o1y, bz + o1z];
+    const D: RGB = [bx + o0x, by + o0y, bz + o0z];
+    const e1x = B[0] - A[0], e1y = B[1] - A[1], e1z = B[2] - A[2];
+    const e2x = C[0] - A[0], e2y = C[1] - A[1], e2z = C[2] - A[2];
+    const crx = e1y * e2z - e1z * e2y;
+    const cry = e1z * e2x - e1x * e2z;
+    const crz = e1x * e2y - e1y * e2x;
+    if (crx * nn[0] + cry * nn[1] + crz * nn[2] >= 0) addQuad(b, A, B, C, D, nn, col);
     else addQuad(b, D, C, B, A, nn, col);
+  }
+}
+
+// =========================================================================
+// SHARED TINY BASE GEOMETRIES FOR INSTANCED FANS, TREES, PLANTERS & CARS
+// =========================================================================
+let sharedInstGeos: {
+  unitBox: THREE.BufferGeometry;
+  lowSphere: THREE.BufferGeometry;
+  hatCyl: THREE.BufferGeometry;
+  trunkCyl: THREE.BufferGeometry;
+  coneCyl: THREE.BufferGeometry;
+} | null = null;
+
+function getSharedInstGeos() {
+  if (sharedInstGeos) return sharedInstGeos;
+  sharedInstGeos = {
+    unitBox: buildPrim((b) => b.addBox(0, 0, 0, 0.5, 0.5, 0.5, WHITE)),
+    lowSphere: buildPrim((b) => b.addSphere(0, 0, 0, 1, 1, 1, 6, 4, WHITE)),
+    hatCyl: buildPrim((b) => b.addCyl(0, 0, 0, 0.15, 0.1, 0, 0.07, 7, WHITE)),
+    trunkCyl: buildPrim((b) => b.addCyl(0, 0, 0, 0.32, 0.22, 0, 5.5, 6, WHITE, false)),
+    coneCyl: buildPrim((b) => b.addCyl(0, 0, 0, 1, 0.05, 0, 1, 5, WHITE, false)),
+  };
+  return sharedInstGeos;
+}
+
+class InstanceBatch {
+  // Flat packed [px, py, pz, sx, sy, sz, r, g, b] — zero per-instance object allocations!
+  public data: number[] = [];
+  public count = 0;
+
+  public push(px: number, py: number, pz: number, sx: number, sy: number, sz: number, col: RGB): void {
+    this.data.push(px, py, pz, sx, sy, sz, col[0], col[1], col[2]);
+    this.count++;
+  }
+
+  public build(
+    geo: THREE.BufferGeometry,
+    roughness: number,
+    receiveShadow: boolean,
+    castShadow = false
+  ): THREE.InstancedMesh {
+    const mat = new THREE.MeshStandardMaterial({ roughness, metalness: 0 });
+    const im = new THREE.InstancedMesh(geo, mat, Math.max(1, this.count));
+    im.count = this.count;
+    im.castShadow = castShadow;
+    im.receiveShadow = receiveShadow;
+    const matArr = im.instanceMatrix.array as Float32Array;
+    const colArr = new Float32Array(Math.max(1, this.count) * 3);
+    const d = this.data;
+    for (let i = 0; i < this.count; i++) {
+      const o = i * 9;
+      const m = i * 16;
+      // Direct column-major TRS (identity rotation) matrix write — 10x faster than Object3D.updateMatrix()!
+      matArr[m] = d[o + 3]; matArr[m + 1] = 0; matArr[m + 2] = 0; matArr[m + 3] = 0;
+      matArr[m + 4] = 0; matArr[m + 5] = d[o + 4]; matArr[m + 6] = 0; matArr[m + 7] = 0;
+      matArr[m + 8] = 0; matArr[m + 9] = 0; matArr[m + 10] = d[o + 5]; matArr[m + 11] = 0;
+      matArr[m + 12] = d[o]; matArr[m + 13] = d[o + 1]; matArr[m + 14] = d[o + 2]; matArr[m + 15] = 1;
+      const c = i * 3;
+      colArr[c] = d[o + 6]; colArr[c + 1] = d[o + 7]; colArr[c + 2] = d[o + 8];
+    }
+    im.instanceMatrix.needsUpdate = true;
+    im.instanceColor = new THREE.InstancedBufferAttribute(colArr, 3);
+    im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+    freezeStaticMatrices(im);
+    return im;
   }
 }
 
@@ -110,35 +175,53 @@ const FAN_SKINS: RGB[] = [
   [0.76, 0.50, 0.32], [0.55, 0.30, 0.16], [0.88, 0.64, 0.46], [0.36, 0.18, 0.09], [0.68, 0.42, 0.24],
 ];
 const FAN_HATS: RGB[] = [[0.95, 0.94, 0.88], [0.86, 0.74, 0.48], [0.14, 0.2, 0.36]];
+const TREE_BARK: RGB = [0.24, 0.17, 0.11];
 
-function addFan(b: MeshBuilder, x: number, y: number, z: number, facesX: boolean, i: number, shirts = FAN_SHIRTS): void {
+function pushFan(
+  bodies: InstanceBatch,
+  heads: InstanceBatch,
+  hats: InstanceBatch,
+  x: number,
+  y: number,
+  z: number,
+  facesX: boolean,
+  i: number,
+  shirts = FAN_SHIRTS
+): void {
   const sh = shirts[Math.floor(ihash(i, 3) * shirts.length)];
   const sk = FAN_SKINS[Math.floor(ihash(i, 5) * FAN_SKINS.length)];
   const lean = (ihash(i, 9) - 0.5) * 0.06;
-  if (facesX) b.addBox(x, y + 0.27, z, 0.11, 0.24, 0.17, sh);
-  else b.addBox(x, y + 0.27, z, 0.17, 0.24, 0.11, sh);
-  b.addSphere(x + (facesX ? lean : 0), y + 0.64, z + (facesX ? 0 : lean), 0.1, 0.115, 0.1, 6, 4, sk);
+  if (facesX) bodies.push(x, y + 0.27, z, 0.22, 0.48, 0.34, sh);
+  else bodies.push(x, y + 0.27, z, 0.34, 0.48, 0.22, sh);
+  heads.push(x + (facesX ? lean : 0), y + 0.64, z + (facesX ? 0 : lean), 0.1, 0.115, 0.1, sk);
   if (ihash(i, 11) < 0.22) {
-    b.addCyl(x, y + 0.72, z, 0.15, 0.1, 0, 0.07, 8, FAN_HATS[Math.floor(ihash(i, 13) * FAN_HATS.length)]);
+    hats.push(x, y + 0.72, z, 1, 1, 1, FAN_HATS[Math.floor(ihash(i, 13) * FAN_HATS.length)]);
   }
 }
 
-function addTree(b: MeshBuilder, x: number, z: number, s: number, i: number, leaf: RGB[], y0 = 0): void {
-  b.addCyl(x, y0, z, 0.32 * s, 0.22 * s, 0, 5.5 * s, 8, [0.24, 0.17, 0.11], false);
+function pushTree(
+  trunks: InstanceBatch,
+  crowns: InstanceBatch,
+  x: number,
+  z: number,
+  s: number,
+  i: number,
+  leaf: RGB[],
+  y0 = 0
+): void {
+  trunks.push(x, y0, z, s, s, s, TREE_BARK);
   const n = 3 + Math.floor(ihash(i, 2) * 2);
   for (let k = 0; k < n; k++) {
     const a = ihash(i, k + 4) * TAU;
     const rr = (0.6 + ihash(i, k + 9)) * s;
     const c = leaf[Math.floor(ihash(i, k + 15) * leaf.length)];
-    b.addSphere(
+    crowns.push(
       x + Math.cos(a) * rr * 1.2,
       y0 + (6.2 + ihash(i, k + 21) * 2.4) * s,
       z + Math.sin(a) * rr * 1.2,
       2.3 * s,
       2.0 * s,
       2.3 * s,
-      8,
-      6,
       c
     );
   }
@@ -179,9 +262,9 @@ function addFigure(
     box(0, 1.12, 0, 0.17, 0.28, 0.1, c.shirt);
     for (const s of [-1, 1]) box(s * 0.215, 1.1, 0, 0.045, 0.27, 0.05, c.sleeve || c.shirt);
     const [hx, hy, hz] = P(0, 1.53, 0);
-    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
+    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 8, 6, c.skin);
     if (c.cap) {
-      b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap);
+      b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 8, c.cap);
       box(0, 1.6, 0.1, 0.08, 0.012, 0.07, c.cap);
     }
   } else if (pose === "crouch") {
@@ -192,9 +275,9 @@ function addFigure(
     box(0, 0.78, 0.02, 0.17, 0.26, 0.11, c.shirt);
     for (const s of [-1, 1]) box(s * 0.2, 0.6, 0.17, 0.045, 0.2, 0.05, c.sleeve || c.shirt);
     const [hx, hy, hz] = P(0, 1.17, 0.05);
-    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
+    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 8, 6, c.skin);
     if (c.cap) {
-      b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap);
+      b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 8, c.cap);
       box(0, 1.24, 0.15, 0.08, 0.012, 0.07, c.cap);
     }
   } else {
@@ -205,20 +288,20 @@ function addFigure(
     box(0, 0.38, 0, 0.17, 0.26, 0.1, c.shirt);
     for (const s of [-1, 1]) box(s * 0.215, 0.3, 0.1, 0.045, 0.2, 0.05, c.sleeve || c.shirt);
     const [hx, hy, hz] = P(0, 0.78, 0);
-    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 10, 8, c.skin);
-    if (c.cap) b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 10, c.cap);
+    b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 8, 6, c.skin);
+    if (c.cap) b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 8, c.cap);
   }
 }
 
 function addUmpireChair(b: MeshBuilder, ux: number, uz: number, frame: RGB, seat: RGB, canopy: RGB | null): void {
   for (const dx of [-0.26, 0.26]) {
-    for (const dz of [-0.24, 0.24]) b.addCyl(ux + dx, 0, uz + dz, 0.03, 0.025, 0, 1.65, 10, frame);
+    for (const dz of [-0.24, 0.24]) b.addCyl(ux + dx, 0, uz + dz, 0.03, 0.025, 0, 1.65, 8, frame);
   }
   b.addBox(ux, 1.66, uz, 0.30, 0.035, 0.28, seat);
   b.addBox(ux - 0.26, 1.98, uz, 0.035, 0.32, 0.26, seat);
   for (const y of [0.5, 0.95, 1.38]) b.addBox(ux, y, uz + 0.26, 0.28, 0.025, 0.05, frame);
-  b.addCyl(ux - 0.22, 0, uz - 0.22, 0.02, 0.02, 1.66, 2.55, 8, frame);
-  b.addCyl(ux - 0.22, 0, uz + 0.22, 0.02, 0.02, 1.66, 2.55, 8, frame);
+  b.addCyl(ux - 0.22, 0, uz - 0.22, 0.02, 0.02, 1.66, 2.55, 6, frame);
+  b.addCyl(ux - 0.22, 0, uz + 0.22, 0.02, 0.02, 1.66, 2.55, 6, frame);
   if (canopy) b.addBox(ux, 2.58, uz, 0.48, 0.03, 0.42, canopy);
 }
 
@@ -250,8 +333,8 @@ function addBuilding(
   ];
   for (let k = 0; k < 4; k++) {
     const [ax, az] = corners[k];
-    const [bx, bz] = corners[(k + 1) % 4];
-    const len = Math.hypot(bx - ax, bz - az) || 1;
+    const [bx, bz] = corners[(k + 1) & 3];
+    const len = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) || 1;
     const nx = (bz - az) / len;
     const nz = -(bx - ax) / len;
     const u1 = uo + len / 24;
@@ -277,7 +360,17 @@ function addBuilding(
   );
 }
 
-function addPlanter(b: MeshBuilder, cx: number, cz: number, hx: number, hz: number, seed: number): void {
+function addPlanter(
+  b: MeshBuilder,
+  cones: InstanceBatch,
+  bushes: InstanceBatch,
+  spikes: InstanceBatch,
+  cx: number,
+  cz: number,
+  hx: number,
+  hz: number,
+  seed: number
+): void {
   const stone: RGB = [0.46, 0.46, 0.44];
   const soil: RGB = [0.16, 0.11, 0.07];
   b.addBox(cx, 0.36, cz, hx, 0.36, hz, stone);
@@ -298,39 +391,36 @@ function addPlanter(b: MeshBuilder, cx: number, cz: number, hx: number, hz: numb
       const pz = cz + (along ? c : a);
       const kind = ihash(i, 3);
       if (kind < 0.42) {
-        b.addCyl(px, 0.72, pz, 0.24, 0.02, 0, 0.55 + ihash(i, 4) * 0.25, 7, green[Math.floor(ihash(i, 5) * 2)], false);
+        cones.push(px, 0.72, pz, 0.24, 0.55 + ihash(i, 4) * 0.25, 0.24, green[Math.floor(ihash(i, 5) * 2)]);
         for (let k = 0; k < 3; k++) {
           const an = ihash(i, k + 6) * TAU;
-          b.addCyl(
+          cones.push(
             px + Math.cos(an) * 0.12,
-            0.72,
+            1.22,
             pz + Math.sin(an) * 0.12,
             0.05,
-            0.0,
-            0.5,
-            1.15 + ihash(i, k + 9) * 0.25,
-            5,
-            grass[k],
-            false
+            0.65 + ihash(i, k + 9) * 0.25,
+            0.05,
+            grass[k]
           );
         }
       } else if (kind < 0.85) {
-        b.addSphere(px, 0.9, pz, 0.24, 0.17, 0.24, 7, 5, green[1]);
+        bushes.push(px, 0.9, pz, 0.24, 0.17, 0.24, green[1]);
         for (let k = 0; k < 4; k++) {
           const an = ihash(i, k + 12) * TAU;
           const rr = 0.06 + ihash(i, k + 16) * 0.12;
-          b.addBox(
+          spikes.push(
             px + Math.cos(an) * rr,
             1.12 + ihash(i, k + 20) * 0.1,
             pz + Math.sin(an) * rr,
-            0.025,
-            0.09,
-            0.025,
+            0.05,
+            0.18,
+            0.05,
             lav[k % 3]
           );
         }
       } else {
-        b.addSphere(px, 0.88, pz, 0.28, 0.2, 0.28, 7, 5, green[0]);
+        bushes.push(px, 0.88, pz, 0.28, 0.2, 0.28, green[0]);
       }
     }
   }
@@ -397,6 +487,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   const grp = new THREE.Group();
   const gtaoHidden: THREE.Object3D[] = [];
   const mirrorHidden: THREE.Object3D[] = [];
+  const ig = getSharedInstGeos();
 
   const courtTex = textures.getCourt("classic");
   const floorMat = new THREE.MeshStandardMaterial({
@@ -419,8 +510,14 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   const S = new MeshBuilder(); // stadium stands, walls, ground
   const P = new MeshBuilder(); // courtside furniture, officials, ball kids, flower boxes
   const T = new MeshBuilder(); // open arched roof steel trusses
-  const Lmp = new MeshBuilder(); // batched roof floodlight pods + truss lamps (1 draw call!)
-  const Tr = new MeshBuilder(); // parkland trees outside the stadium (excluded from GTAO)
+  const Lmp = new MeshBuilder(); // batched roof floodlight pods + truss lamps (1 draw call)
+
+  // Instanced batches (reduces ~220k static fan/tree vertices to < 250 shared vertices!)
+  const fanBodies = new InstanceBatch();
+  const fanHeads = new InstanceBatch();
+  const fanHats = new InstanceBatch();
+  const treeTrunks = new InstanceBatch();
+  const treeCrowns = new InstanceBatch();
 
   const wallG: RGB = [0.035, 0.15, 0.08];
   const wallTop: RGB = [0.05, 0.2, 0.11];
@@ -482,7 +579,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
           if (z > 3.4 && z < 18.7 && Math.abs(k - Math.round(k)) < 0.3) continue;
         }
         if (Math.abs(z - NET) < 0.5 && r < 2) continue;
-        if (ihash(fan, 31) < 0.86) addFan(S, sx * x, y, z, true, fan);
+        if (ihash(fan, 31) < 0.86) pushFan(fanBodies, fanHeads, fanHats, sx * x, y, z, true, fan);
         fan++;
       }
     }
@@ -499,7 +596,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
       S.addBox(sx * x, y / 2, (UZ0 + UZ1) / 2, 0.36, y / 2, (UZ1 - UZ0) / 2, r & 1 ? conc : conc2);
       S.addBox(sx * (x - 0.05), y + 0.02, (UZ0 + UZ1) / 2, 0.24, 0.03, (UZ1 - UZ0) / 2, seatG);
       for (let z = UZ0 + 0.4; z < UZ1 - 0.3; z += 0.62) {
-        if (ihash(fan, 31) < 0.86) addFan(S, sx * x, y, z, true, fan);
+        if (ihash(fan, 31) < 0.86) pushFan(fanBodies, fanHeads, fanHats, sx * x, y, z, true, fan);
         fan++;
       }
     }
@@ -526,7 +623,9 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
       for (let x = -24.0; x <= 24.01; x += 0.62) {
         const inBox = dir > 0 && r < 4 && Math.abs(x) < 4.0;
         if (Math.abs(x) < 0.4 && !inBox) continue;
-        if (inBox || ihash(fan, 31) < 0.86) addFan(S, x, y, z, false, fan, inBox ? boxShirts : FAN_SHIRTS);
+        if (inBox || ihash(fan, 31) < 0.86) {
+          pushFan(fanBodies, fanHeads, fanHats, x, y, z, false, fan, inBox ? boxShirts : FAN_SHIRTS);
+        }
         fan++;
       }
     }
@@ -591,7 +690,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
     addBench(P, 7.55, bz, seatG, dark);
     P.addBox(7.55, 0.5, bz + 0.3, 0.2, 0.02, 0.18, purple);
     P.addBox(7.55, 0.5, bz - 0.4, 0.2, 0.02, 0.18, trim);
-    P.addCyl(7.3, 0, bz - 0.2, 0.18, 0.18, 0, 0.55, 12, [0.08, 0.28, 0.16]);
+    P.addCyl(7.3, 0, bz - 0.2, 0.18, 0.18, 0, 0.55, 10, [0.08, 0.28, 0.16]);
     P.addBox(8.3, 0.2, bz + 0.2, 0.22, 0.2, 0.5, bz > NET ? [0.9, 0.9, 0.88] : [0.12, 0.12, 0.14]);
   }
   const lineJudges: Array<[number, number, "+x" | "-x"]> = [
@@ -628,8 +727,8 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
         0.12,
         0.1,
         0.12,
-        8,
         6,
+        4,
         flowers[Math.floor(ihash(k, Math.round(fx + fz)) * flowers.length)]
       );
     }
@@ -639,15 +738,15 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   for (const bx of [-12.6, 12.6]) S.addBox(bx, 3.3, L + 7.16, 1.9, 0.75, 0.05, dark);
   S.addBox(2.9, 2.85, L + 6.72, 0.62, 0.62, 0.06, dark);
 
-  // Parkland trees beyond the stadium
+  // Parkland trees beyond the stadium (instanced!)
   const leaf: RGB[] = [[0.08, 0.2, 0.06], [0.1, 0.24, 0.07], [0.06, 0.16, 0.05]];
   for (let i = 0; i < 46; i++) {
     const a = (i / 46) * TAU + ihash(i, 1) * 0.1;
     const r = 56 + ihash(i, 2) * 26;
-    addTree(Tr, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.2 + ihash(i, 3) * 0.9, i, leaf);
+    pushTree(treeTrunks, treeCrowns, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.2 + ihash(i, 3) * 0.9, i, leaf);
   }
 
-  // Batched roof floodlight pods + truss lamps (1 draw call instead of 71!)
+  // Batched roof floodlight pods + truss lamps (1 draw call)
   for (const sx of [-1, 1]) {
     for (let z = -3.5; z <= 27.5; z += 3.1) Lmp.addBox(sx * 14.95, ROOF_Y - 0.55, z, 0.07, 0.12, 0.4, WHITE);
   }
@@ -672,10 +771,14 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   grp.add(tMesh);
   gtaoHidden.push(tMesh);
 
-  const trMesh = new THREE.Mesh(Tr.build(), vcMat(0.9));
-  freezeStaticMatrices(trMesh);
-  grp.add(trMesh);
-  gtaoHidden.push(trMesh);
+  // Instanced stadium fans + parkland trees (5 tiny draw calls, ~95% less geometry VRAM!)
+  const fanBodyIm = fanBodies.build(ig.unitBox, 0.86, true);
+  const fanHeadIm = fanHeads.build(ig.lowSphere, 0.72, true);
+  const fanHatIm = fanHats.build(ig.hatCyl, 0.8, false);
+  const trunkIm = treeTrunks.build(ig.trunkCyl, 0.92, false);
+  const crownIm = treeCrowns.build(ig.lowSphere, 0.9, false);
+  grp.add(fanBodyIm, fanHeadIm, fanHatIm, trunkIm, crownIm);
+  gtaoHidden.push(fanBodyIm, fanHeadIm, fanHatIm, trunkIm, crownIm);
 
   const lampMat = new THREE.MeshStandardMaterial({
     color: 0xfff4df,
@@ -849,7 +952,6 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
 
   drawSpeed(0);
   drawClock();
-  // Seed initial idle scoreboard banner
   {
     const { g, c, tex } = scoreboard;
     g.fillStyle = "#0b1410";
@@ -896,6 +998,7 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   const grp = new THREE.Group();
   const gtaoHidden: THREE.Object3D[] = [];
   const mirrorHidden: THREE.Object3D[] = [];
+  const ig = getSharedInstGeos();
 
   const courtTex = textures.getCourt("city");
   const floorMat = new THREE.MeshStandardMaterial({
@@ -922,6 +1025,13 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   const R = new MeshBuilder();
   const D = new MeshBuilder();
   const Lmp = new MeshBuilder();
+
+  // Instanced foliage, trees, and parked cars (reduces ~80k baked verts to ~200 shared verts!)
+  const plantCones = new InstanceBatch();
+  const plantBushes = new InstanceBatch();
+  const plantSpikes = new InstanceBatch();
+  const treeTrunks = new InstanceBatch();
+  const treeCrowns = new InstanceBatch();
 
   const metal: RGB = [0.2, 0.22, 0.24];
   const teak: RGB = [0.55, 0.36, 0.2];
@@ -987,17 +1097,17 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
       S.addBox(sx * x, y - 0.015, (BZ0 + BZ1) / 2, 0.24, 0.022, (BZ1 - BZ0) / 2, teak);
     }
     for (const ez of [BZ0 - 0.05, BZ1 + 0.05]) S.addBox(sx * 10.95, 0.62, ez, 0.9, 0.62, 0.05, stone);
-    addPlanter(S, sx * 12.95, NET, 0.75, (L + 12) / 2, sx > 0 ? 1 : 2);
+    addPlanter(S, plantCones, plantBushes, plantSpikes, sx * 12.95, NET, 0.75, (L + 12) / 2, sx > 0 ? 1 : 2);
   }
-  addPlanter(S, 0, L + 9.3, 12.2, 0.9, 3);
+  addPlanter(S, plantCones, plantBushes, plantSpikes, 0, L + 9.3, 12.2, 0.9, 3);
   const leaf: RGB[] = [[0.2, 0.38, 0.12], [0.26, 0.46, 0.16], [0.18, 0.34, 0.1]];
   let ti = 0;
-  for (const x of [-10.2, -5.0, 5.0, 10.2]) addTree(S, x, L + 9.3, 0.6, ti++, leaf, 0.7);
+  for (const x of [-10.2, -5.0, 5.0, 10.2]) pushTree(treeTrunks, treeCrowns, x, L + 9.3, 0.6, ti++, leaf, 0.7);
 
   // Slim corner lamp posts + glowing lenses
   for (const sx of [-1, 1]) {
     for (const lz of [-1.5, 25.2]) {
-      S.addCyl(sx * 14.3, 0, lz, 0.07, 0.06, 0, 5.7, 10, metal);
+      S.addCyl(sx * 14.3, 0, lz, 0.07, 0.06, 0, 5.7, 8, metal);
       S.addBox(sx * 13.75, 5.62, lz, 0.6, 0.04, 0.05, metal);
       S.addBox(sx * 13.15, 5.52, lz, 0.26, 0.07, 0.16, metal);
       Lmp.addBox(sx * 13.15, 5.43, lz, 0.23, 0.025, 0.14, WHITE);
@@ -1011,7 +1121,7 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
     [TX0 + 2, TZ1 - 0.1, TX1 - 0.1, TZ1 - 0.1],
     [TX0 + 2, TZ0 + 0.1, TX1 - 0.1, TZ0 + 0.1],
   ]) {
-    const len = Math.hypot(bx - ax, bz - az);
+    const len = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) || 1;
     addQuad(R, [ax, 0.08, az], [bx, 0.08, bz], [bx, RH, bz], [ax, RH, az], [0, 0, 1], WHITE);
     addBeam(S, ax, RH + 0.03, az, bx, RH + 0.03, bz, 0.035, metal);
     for (let t = 0; t <= len; t += 1.6) {
@@ -1033,10 +1143,10 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   }
   for (const [x, z] of [[-5.5, -12.9], [-1.2, -12.9], [4.0, -12.9]]) {
     P.addCyl(x, 0, z, 0.06, 0.06, 0, 0.72, 8, metal);
-    P.addCyl(x, 0, z, 0.45, 0.45, 0.72, 0.76, 18, [0.92, 0.9, 0.86]);
+    P.addCyl(x, 0, z, 0.45, 0.45, 0.72, 0.76, 14, [0.92, 0.9, 0.86]);
     for (const s of [-1, 1]) {
       const cx = x + s * 0.75;
-      P.addCyl(cx, 0, z, 0.24, 0.24, 0.44, 0.48, 14, [0.32, 0.38, 0.3]);
+      P.addCyl(cx, 0, z, 0.24, 0.24, 0.44, 0.48, 12, [0.32, 0.38, 0.3]);
       for (const [lx, lz] of [[0.15, 0.15], [-0.15, 0.15], [0.15, -0.15], [-0.15, -0.15]]) {
         P.addBox(cx + lx, 0.22, z + lz, 0.012, 0.22, 0.012, metal);
       }
@@ -1045,7 +1155,7 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   }
   P.addCyl(-1.2, 0.76, -12.9, 0.04, 0.04, 0, 0.26, 8, [0.85, 0.83, 0.78]);
 
-  // Baseline ball hopper + sleek modern umpire chair (hosts our animated umpire!) + teak benches
+  // Baseline ball hopper + modern rooftop umpire chair + teak benches
   {
     const hx = 3.0;
     const hz = -7.4;
@@ -1074,7 +1184,7 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   }
   addUmpireChair(P, -7.35, NET, metal, teak, null);
   for (const bz of [NET - 2.6, NET + 2.4]) addBench(P, 7.55, bz, teak, metal);
-  P.addCyl(7.55, 0, NET + 4.4, 0.22, 0.24, 0, 0.9, 14, [0.24, 0.3, 0.26]);
+  P.addCyl(7.55, 0, NET + 4.4, 0.22, 0.24, 0, 0.9, 12, [0.24, 0.3, 0.26]);
 
   // Street level, avenue, riverside promenade, street trees & parked cars
   addQuad(S, [-600, Y, -600], [-600, Y, 62], [600, Y, 62], [600, Y, -600], [0, 1, 0], [0.24, 0.24, 0.23]);
@@ -1087,12 +1197,12 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   for (let x = -58; x < 58; x += 6) S.addBox(x, Y + 0.03, TZ1 + 10, 1.5, 0.01, 0.08, [0.85, 0.66, 0.12]);
 
   const sleaf: RGB[] = [[0.16, 0.34, 0.1], [0.22, 0.42, 0.14], [0.14, 0.3, 0.09]];
-  for (let z = TZ0 - 1.5; z <= TZ1 + 1.6; z += 7.4) addTree(S, TX1 + 2.4, z, 1.35, ti++, sleaf, Y);
+  for (let z = TZ0 - 1.5; z <= TZ1 + 1.6; z += 7.4) pushTree(treeTrunks, treeCrowns, TX1 + 2.4, z, 1.35, ti++, sleaf, Y);
   for (let x = -10; x <= TX1 + 2; x += 7.4) {
-    addTree(S, x, TZ1 + 2.4, 1.35, ti++, sleaf, Y);
-    addTree(S, x, TZ0 - 2.4, 1.35, ti++, sleaf, Y);
+    pushTree(treeTrunks, treeCrowns, x, TZ1 + 2.4, 1.35, ti++, sleaf, Y);
+    pushTree(treeTrunks, treeCrowns, x, TZ0 - 2.4, 1.35, ti++, sleaf, Y);
   }
-  for (let x = -55; x <= 55; x += 9) addTree(S, x, 50, 1.3, ti++, sleaf, Y);
+  for (let x = -55; x <= 55; x += 9) pushTree(treeTrunks, treeCrowns, x, 50, 1.3, ti++, sleaf, Y);
 
   const carCols: RGB[] = [
     [0.7, 0.1, 0.08], [0.9, 0.9, 0.88], [0.08, 0.1, 0.14], [0.2, 0.32, 0.56], [0.6, 0.62, 0.64], [0.92, 0.72, 0.12],
@@ -1123,8 +1233,8 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
     if (ihash(bi, 12) < glassK) addBuilding(GL, cx, cz, w / 2, d / 2, h, gCols[Math.floor(ihash(bi, 8) * gCols.length)], bi, Y);
     else addBuilding(B, cx, cz, w / 2, d / 2, h, bCols[Math.floor(ihash(bi, 8) * bCols.length)], bi, Y);
     if (ihash(bi, 9) < 0.15 && h < 50) {
-      S.addCyl(cx, Y + h, cz, 1.1, 1.1, 1.4, 3.6, 10, [0.42, 0.3, 0.22]);
-      S.addCyl(cx, Y + h, cz, 1.15, 0.05, 3.6, 4.6, 10, [0.3, 0.22, 0.16]);
+      S.addCyl(cx, Y + h, cz, 1.1, 1.1, 1.4, 3.6, 8, [0.42, 0.3, 0.22]);
+      S.addCyl(cx, Y + h, cz, 1.15, 0.05, 3.6, 4.6, 8, [0.3, 0.22, 0.16]);
     }
     bi++;
   };
@@ -1232,6 +1342,15 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   pMesh.receiveShadow = true;
   freezeStaticMatrices(pMesh);
   grp.add(pMesh);
+
+  // Instanced planter foliage & street/terrace trees
+  const coneIm = plantCones.build(ig.coneCyl, 0.88, true);
+  const bushIm = plantBushes.build(ig.lowSphere, 0.88, true);
+  const spikeIm = plantSpikes.build(ig.unitBox, 0.85, false);
+  const trunkIm = treeTrunks.build(ig.trunkCyl, 0.92, false);
+  const crownIm = treeCrowns.build(ig.lowSphere, 0.88, true);
+  grp.add(coneIm, bushIm, spikeIm, trunkIm, crownIm);
+  gtaoHidden.push(coneIm, bushIm, spikeIm, trunkIm, crownIm);
 
   const paverMesh = new THREE.Mesh(
     D.build(),

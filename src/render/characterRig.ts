@@ -150,7 +150,17 @@ export function buildCharacterRig(
   racketMount.rotation.order = "YXZ";
   if (withRacket) {
     const rModel = assets.models.rackets[av.racket] || assets.models.rackets.coral;
+    racketMount.userData.racketId = av.racket;
     racketMount.add(cloneWithFreshMaterials(rModel));
+    if (!assets.models.rackets[av.racket]) {
+      const targetRacket = av.racket;
+      void assets.ensureModel(`racket_${targetRacket}`).then((loadedRacket) => {
+        if (racketMount.userData.racketId === targetRacket) {
+          racketMount.clear();
+          racketMount.add(cloneWithFreshMaterials(loadedRacket));
+        }
+      });
+    }
     const socket = av.handedness === "left" ? racketSocketL : racketSocketR;
     socket.add(racketMount);
   }

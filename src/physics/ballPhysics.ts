@@ -24,12 +24,20 @@ export interface NetHitState {
   elapsed: number;
 }
 
+const INV_POST_X = 1 / POST_X;
+const CORD_DELTA = POST_H - NETH;
+const INV_SLIP_DEN = 1 / (1 + 1 / KI);
+const INV_KI_R = 1 / (KI * R);
+
 export function cordY(x: number): number {
-  return NETH + (POST_H - NETH) * Math.pow(Math.min(Math.abs(x), POST_X) / POST_X, 2);
+  const ax = x < 0 ? -x : x;
+  const r = (ax < POST_X ? ax : POST_X) * INV_POST_X;
+  return NETH + CORD_DELTA * r * r;
 }
 
 export function isOverDeck(x: number, z: number, venue: VenueDef): boolean {
-  return Math.abs(x) <= venue.deckHalfX && z >= venue.deckZMin && z <= venue.deckZMax;
+  const ax = x < 0 ? -x : x;
+  return ax <= venue.deckHalfX && z >= venue.deckZMin && z <= venue.deckZMax;
 }
 
 export function physStep(
@@ -42,51 +50,65 @@ export function physStep(
   const px = b.x;
   const py = b.y;
   const pz = b.z;
+  let vx = b.vx;
+  let vy = b.vy;
+  let vz = b.vz;
   let ax = 0;
   let ay = -G;
   let az = 0;
 
   if (b.live) {
-    const v = Math.hypot(b.vx, b.vy, b.vz);
+    const v = Math.sqrt(vx * vx + vy * vy + vz * vz);
     const drag = -DRAG_K * v;
     const w = b.w;
-    ax = drag * b.vx + MAGNUS_K * (w.y * b.vz - w.z * b.vy);
-    ay = -G + drag * b.vy + MAGNUS_K * (w.z * b.vx - w.x * b.vz);
-    az = drag * b.vz + MAGNUS_K * (w.x * b.vy - w.y * b.vx);
+    const wx = w.x;
+    const wy = w.y;
+    const wz = w.z;
+    ax = drag * vx + MAGNUS_K * (wy * vz - wz * vy);
+    ay = -G + drag * vy + MAGNUS_K * (wz * vx - wx * vz);
+    az = drag * vz + MAGNUS_K * (wx * vy - wy * vx);
     const dec = 1 - SPIN_DECAY * dt;
-    w.x *= dec;
-    w.y *= dec;
-    w.z *= dec;
+    w.x = wx * dec;
+    w.y = wy * dec;
+    w.z = wz * dec;
   }
 
-  b.vx += ax * dt;
-  b.vy += ay * dt;
-  b.vz += az * dt;
-  b.x += b.vx * dt;
-  b.y += b.vy * dt;
-  b.z += b.vz * dt;
+  vx += ax * dt;
+  vy += ay * dt;
+  vz += az * dt;
+  b.vx = vx;
+  b.vy = vy;
+  b.vz = vz;
+  const bx = px + vx * dt;
+  const by = py + vy * dt;
+  const bz = pz + vz * dt;
+  b.x = bx;
+  b.y = by;
+  b.z = bz;
 
   if (!simOnly) {
-    b.rotX += (b.w.x * 0.06 + b.vz * 0.4) * dt;
-    b.rotY += b.w.y * 0.06 * dt;
-    b.rotZ += (b.w.z * 0.06 - b.vx * 0.4) * dt;
+    const w = b.w;
+    b.rotX += (w.x * 0.06 + vz * 0.4) * dt;
+    b.rotY += w.y * 0.06 * dt;
+    b.rotZ += (w.z * 0.06 - vx * 0.4) * dt;
   }
 
   let ev: PhysEvent = null;
 
   // Net crossing
-  if (!b.netted && pz !== b.z && (pz - NET) * (b.z - NET) <= 0) {
-    const u = (NET - pz) / (b.z - pz);
-    const cx = px + (b.x - px) * u;
-    const cy = py + (b.y - py) * u;
-    if (Math.abs(cx) <= POST_X + R) {
-      const gap = cy - cordY(cx);
+  if (!b.netted && pz !== bz && (pz - NET) * (bz - NET) <= 0) {
+    const u = (NET - pz) / (bz - pz);
+    const cx = px + (bx - px) * u;
+    const cy = py + (by - py) * u;
+    if ((cx < 0 ? -cx : cx) <= POST_X + R) {
+      const cyCord = cordY(cx);
+      const gap = cy - cyCord;
       if (gap <= R + 0.08) {
-        const dir = Math.sign(b.vz) || 1;
+        const dir = vz > 0 ? 1 : vz < 0 ? -1 : 1;
         if (!simOnly && netHit) {
           netHit.x = cx;
           netHit.y = clamp(cy, 0.1, 1.0);
-          netHit.amp = clamp(Math.hypot(b.vx, b.vz) * 0.012, 0.08, 0.26);
+          netHit.amp = clamp(Math.sqrt(vx * vx + vz * vz) * 0.012, 0.08, 0.26);
           netHit.elapsed = 0;
         }
         if (gap > R + 0.01) {
@@ -95,10 +117,10 @@ export function physStep(
           b.netted = true;
           b.touched = "cord";
           ev = "net";
-        } else if (gap > -R * 0.55 && b.vy < 1.8) {
+        } else if (gap > -R * 0.55 && vy < 1.8) {
           b.x = cx;
           b.z = NET + dir * 0.08;
-          b.y = cordY(cx) + R + 0.025;
+          b.y = cyCord + R + 0.025;
           b.vz = dir * (simOnly ? 1.1 : rand(0.8, 1.65));
           b.vy = simOnly ? 0.5 : rand(0.35, 0.85);
           b.vx *= 0.25;
@@ -111,7 +133,8 @@ export function physStep(
         } else {
           b.x = cx;
           b.z = NET - dir * 0.06;
-          b.vz = -dir * Math.min(1.2, Math.abs(b.vz) * 0.14);
+          const avz = vz < 0 ? -vz : vz;
+          b.vz = -dir * (avz * 0.14 < 1.2 ? avz * 0.14 : 1.2);
           b.vx *= 0.25;
           if (b.vy > 0) b.vy *= 0.25;
           b.netted = true;
@@ -123,7 +146,8 @@ export function physStep(
   }
 
   // Pier / Venue Deck drop-off into lagoon water!
-  const overDeck = isOverDeck(b.x, b.z, venue);
+  const axPos = b.x < 0 ? -b.x : b.x;
+  const overDeck = axPos <= venue.deckHalfX && b.z >= venue.deckZMin && b.z <= venue.deckZMax;
   if (overDeck) {
     // Surface-specific ground bounce (Hard / Clay / Grass physics)
     if (b.y < R && b.vy < 0) {
@@ -133,26 +157,29 @@ export function physStep(
         b.vy = 0;
       } else {
         const surf = venue.physics;
-        const top = b.w.x * Math.sign(b.vz || 1);
-        const e = clamp(
-          surf.rest + clamp((surf.grip * R * top) / (vn + 3.5), -0.26, 0.30),
-          0.32,
-          0.90
-        );
+        const top = b.w.x * (b.vz < 0 ? -1 : 1);
+        const gripTerm = clamp((surf.grip * R * top) / (vn + 3.5), -0.26, 0.30);
+        const e = clamp(surf.rest + gripTerm, 0.32, 0.90);
         const Jmax = surf.mu * (1 + e) * vn;
         const slip = b.vz - 1.15 * R * b.w.x;
-        const J = clamp(slip / (1 + 1 / KI), -Jmax, Jmax);
+        const J = clamp(slip * INV_SLIP_DEN, -Jmax, Jmax);
         b.vz = (b.vz - J) * surf.speedScale;
-        b.w.x += J / (KI * R);
+        b.w.x += J * INV_KI_R;
         b.vx *= 0.94 * (0.96 + 0.04 * surf.speedScale);
-        b.vy = Math.min(e * vn, surf.vyCap);
+        const ny = e * vn;
+        b.vy = ny < surf.vyCap ? ny : surf.vyCap;
         ev = "bounce";
       }
     }
     if (b.y <= R + 1e-3 && b.vy === 0) {
-      const f = Math.max(0, 1 - (1.4 + venue.physics.mu * 1.1) * dt);
-      b.vx *= f;
-      b.vz *= f;
+      const f = 1 - (1.4 + venue.physics.mu * 1.1) * dt;
+      if (f > 0) {
+        b.vx *= f;
+        b.vz *= f;
+      } else {
+        b.vx = 0;
+        b.vz = 0;
+      }
     }
   } else if (venue.hasWater) {
     // Off the pier/deck! Falls into the water and splashes
@@ -165,14 +192,20 @@ export function physStep(
       ev = "splash";
     } else if (b.splashed) {
       b.y = venue.waterY + Math.sin(b.x * 1.2 + b.z) * 0.02;
-      b.vx *= Math.max(0, 1 - 3.5 * dt);
-      b.vz *= Math.max(0, 1 - 3.5 * dt);
+      const wf = 1 - 3.5 * dt;
+      if (wf > 0) {
+        b.vx *= wf;
+        b.vz *= wf;
+      } else {
+        b.vx = 0;
+        b.vz = 0;
+      }
       b.vy = 0;
     }
   } else if (b.y < R && b.vy < 0) {
     // Non-water venue ground stop
     b.y = R;
-    b.vy = Math.abs(b.vy) > 0.6 ? -b.vy * 0.45 : 0;
+    b.vy = b.vy < -0.6 ? -b.vy * 0.45 : 0;
     b.vx *= 0.85;
     b.vz *= 0.85;
   }

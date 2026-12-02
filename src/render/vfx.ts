@@ -34,6 +34,30 @@ interface WaterRipple {
 const MAX_PART = 640;
 const MAX_RINGS = 40;
 
+const COL_MARK_OUT: RGB = [1.0, 0.30, 0.18];
+const COL_MARK_IN: RGB = [0.98, 0.96, 0.88];
+const COL_RIPPLE: RGB = [0.78, 0.96, 1.0];
+const COL_SERVE_ZONE: RGB = [0.22, 0.96, 0.92];
+const COL_ROCKET_0: RGB = [1.0, 0.98, 0.80];
+const COL_ROCKET_1: RGB = [0.22, 0.78, 1.0];
+const COL_DROP_0: RGB = [0.92, 0.98, 0.75];
+const COL_DROP_1: RGB = [0.32, 0.85, 0.60];
+const COL_SLICE_0: RGB = [0.65, 0.98, 1.0];
+const COL_SLICE_1: RGB = [0.16, 0.56, 0.96];
+const COL_SMASH_0: RGB = [1.0, 0.95, 0.45];
+const COL_SMASH_1: RGB = [1.0, 0.22, 0.14];
+const COL_LOB_0: RGB = [0.62, 1.0, 0.76];
+const COL_LOB_1: RGB = [0.20, 0.72, 0.65];
+const COL_SWING_SLICE: RGB = [0.42, 0.92, 1.0];
+const COL_SWING_SMASH: RGB = [1.0, 0.88, 0.30];
+const COL_CONFETTI: RGB[] = [
+  [1, 0.38, 0.22],
+  [1, 0.84, 0.22],
+  [0.26, 0.92, 0.84],
+  [1, 0.96, 0.88],
+  [1, 0.45, 0.75],
+];
+
 export class VfxSystem {
   public group = new THREE.Group();
 
@@ -47,8 +71,12 @@ export class VfxSystem {
     iPos: new Float32Array(MAX_PART * 3), iCol: new Float32Array(MAX_PART * 4), iExt: new Float32Array(MAX_PART * 2),
   };
   private partGeo: THREE.BufferGeometry;
+  private partPosAttr: THREE.BufferAttribute;
+  private partColAttr: THREE.BufferAttribute;
+  private partExtAttr: THREE.BufferAttribute;
   private partMat: THREE.ShaderMaterial;
   private partPoints: THREE.Points;
+  private _swingEndCol: RGB = [0, 0, 0];
 
   private ballRib: RibbonHandle;
   private swingRib: RibbonHandle;
@@ -81,9 +109,12 @@ export class VfxSystem {
 
     // 1. Additive GPU Points particle pool
     this.partGeo = new THREE.BufferGeometry();
-    this.partGeo.setAttribute("position", new THREE.BufferAttribute(this.parts.iPos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.partGeo.setAttribute("aCol", new THREE.BufferAttribute(this.parts.iCol, 4).setUsage(THREE.DynamicDrawUsage));
-    this.partGeo.setAttribute("aExt", new THREE.BufferAttribute(this.parts.iExt, 2).setUsage(THREE.DynamicDrawUsage));
+    this.partPosAttr = new THREE.BufferAttribute(this.parts.iPos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.partColAttr = new THREE.BufferAttribute(this.parts.iCol, 4).setUsage(THREE.DynamicDrawUsage);
+    this.partExtAttr = new THREE.BufferAttribute(this.parts.iExt, 2).setUsage(THREE.DynamicDrawUsage);
+    this.partGeo.setAttribute("position", this.partPosAttr);
+    this.partGeo.setAttribute("aCol", this.partColAttr);
+    this.partGeo.setAttribute("aExt", this.partExtAttr);
     this.partMat = new THREE.ShaderMaterial({
       ...ADD_BLEND,
       uniforms: { uScale: { value: 500 } },
@@ -271,9 +302,8 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
   public burstConfetti(x: number, y: number, z: number, count = 65): void {
     [x, z] = this.mapXZ(x, z);
     if (this.onBroadcastFx) this.onBroadcastFx("confetti", [x, y, z, count]);
-    const cols: RGB[] = [[1, 0.38, 0.22], [1, 0.84, 0.22], [0.26, 0.92, 0.84], [1, 0.96, 0.88], [1, 0.45, 0.75]];
     for (let i = 0; i < count; i++) {
-      const c = cols[i % cols.length];
+      const c = COL_CONFETTI[i % COL_CONFETTI.length];
       const a = Math.random() * TAU;
       const s = rand(1.5, 6.5);
       this.spawnPart(
@@ -355,11 +385,21 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
   }
 
   public endRings(): void {
-    this.ringMesh.count = this.ringUsed;
-    this.ringMesh.visible = this.ringUsed > 0;
-    if (this.ringUsed > 0) {
-      this.ringMesh.instanceMatrix.needsUpdate = true;
+    const used = this.ringUsed;
+    this.ringMesh.count = used;
+    this.ringMesh.visible = used > 0;
+    if (used > 0) {
+      const im = this.ringMesh.instanceMatrix;
+      im.clearUpdateRanges();
+      im.addUpdateRange(0, used * 16);
+      im.needsUpdate = true;
+
+      this.ringColAttr.clearUpdateRanges();
+      this.ringColAttr.addUpdateRange(0, used * 4);
       this.ringColAttr.needsUpdate = true;
+
+      this.ringParamAttr.clearUpdateRanges();
+      this.ringParamAttr.addUpdateRange(0, used * 4);
       this.ringParamAttr.needsUpdate = true;
     }
   }
@@ -405,17 +445,19 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
 
     // 3. Court rings (bounce marks + water splash ripples + training zone + caller cues)
     this.beginRings();
-    for (const m of marks) {
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i];
       const k = m.age / 1.5;
-      this.drawRing(m.x, 0.025, m.z, 0.18 + k * 0.55, m.out ? [1.0, 0.30, 0.18] : [0.98, 0.96, 0.88], (1 - k) * 0.88, 0.72, 0);
+      this.drawRing(m.x, 0.025, m.z, 0.18 + k * 0.55, m.out ? COL_MARK_OUT : COL_MARK_IN, (1 - k) * 0.88, 0.72, 0);
     }
-    for (const r of this.waterRipples) {
+    for (let i = 0; i < this.waterRipples.length; i++) {
+      const r = this.waterRipples[i];
       if (r.age < 0) continue;
       const k = r.age / r.maxAge;
-      this.drawRing(r.x, r.y, r.z, 0.25 + k * 2.8, [0.78, 0.96, 1.0], (1 - k) * 0.78, 0.82, 0);
+      this.drawRing(r.x, r.y, r.z, 0.25 + k * 2.8, COL_RIPPLE, (1 - k) * 0.78, 0.82, 0);
     }
     if (serveTargetZone) {
-      this.drawRing(serveTargetZone.x, 0.026, serveTargetZone.z, serveTargetZone.r * (1 + Math.sin(now * 6) * 0.05), [0.22, 0.96, 0.92], 0.88, 0.72, 1);
+      this.drawRing(serveTargetZone.x, 0.026, serveTargetZone.z, serveTargetZone.r * (1 + Math.sin(now * 6) * 0.05), COL_SERVE_ZONE, 0.88, 0.72, 1);
     }
     if (extraRings) extraRings();
     this.endRings();
@@ -427,11 +469,11 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
       let c1: RGB = skin.c1;
       let rw = 0.095;
       let em = 2.4;
-      if (ball.rocket) { c0 = [1.0, 0.98, 0.80]; c1 = [0.22, 0.78, 1.0]; rw = 0.175; em = 3.9; }
-      else if (ball.shotTag === "drop") { c0 = [0.92, 0.98, 0.75]; c1 = [0.32, 0.85, 0.60]; rw = 0.075; em = 1.9; }
-      else if (ball.shotTag === "slice") { c0 = [0.65, 0.98, 1.0]; c1 = [0.16, 0.56, 0.96]; rw = 0.10; em = 2.6; }
-      else if (ball.shotTag === "smash") { c0 = [1.0, 0.95, 0.45]; c1 = [1.0, 0.22, 0.14]; rw = 0.16; em = 3.5; }
-      else if (ball.shotTag === "lob") { c0 = [0.62, 1.0, 0.76]; c1 = [0.20, 0.72, 0.65]; rw = 0.085; em = 2.0; }
+      if (ball.rocket) { c0 = COL_ROCKET_0; c1 = COL_ROCKET_1; rw = 0.175; em = 3.9; }
+      else if (ball.shotTag === "drop") { c0 = COL_DROP_0; c1 = COL_DROP_1; rw = 0.075; em = 1.9; }
+      else if (ball.shotTag === "slice") { c0 = COL_SLICE_0; c1 = COL_SLICE_1; rw = 0.10; em = 2.6; }
+      else if (ball.shotTag === "smash") { c0 = COL_SMASH_0; c1 = COL_SMASH_1; rw = 0.16; em = 3.5; }
+      else if (ball.shotTag === "lob") { c0 = COL_LOB_0; c1 = COL_LOB_1; rw = 0.085; em = 2.0; }
       else if (ball.crit) { rw = 0.14; em = 3.2; }
       this.uploadRibbon(camera, this.ballRib, trail, rw, c0, c1, false, 0.20, em);
     } else {
@@ -442,17 +484,20 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
     if (nearPlayer.swingTrail.length >= 2) {
       const sCol: RGB =
         nearPlayer.swingType === "slice" || nearPlayer.swingType === "drop"
-          ? [0.42, 0.92, 1.0]
+          ? COL_SWING_SLICE
           : nearPlayer.swingType === "smash" || nearPlayer.swingType === "serve"
-          ? [1.0, 0.88, 0.30]
+          ? COL_SWING_SMASH
           : skin.c0;
+      this._swingEndCol[0] = sCol[0] * 0.4;
+      this._swingEndCol[1] = sCol[1] * 0.4;
+      this._swingEndCol[2] = sCol[2] * 0.4;
       this.uploadRibbon(
         camera,
         this.swingRib,
         nearPlayer.swingTrail,
         0.1,
         sCol,
-        [sCol[0] * 0.4, sCol[1] * 0.4, sCol[2] * 0.4],
+        this._swingEndCol,
         true,
         0.18,
         2.2
@@ -461,13 +506,23 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
       this.swingRib.mesh.visible = false;
     }
 
-    // 6. GPU Particles
-    this.partPoints.visible = this.parts.n > 0;
-    if (this.parts.n > 0) {
-      for (const k of ["position", "aCol", "aExt"]) {
-        this.partGeo.attributes[k].needsUpdate = true;
-      }
-      this.partGeo.setDrawRange(0, this.parts.n);
+    // 6. GPU Particles (partial sub-buffer upload of active particles only!)
+    const pn = this.parts.n;
+    this.partPoints.visible = pn > 0;
+    if (pn > 0) {
+      this.partPosAttr.clearUpdateRanges();
+      this.partPosAttr.addUpdateRange(0, pn * 3);
+      this.partPosAttr.needsUpdate = true;
+
+      this.partColAttr.clearUpdateRanges();
+      this.partColAttr.addUpdateRange(0, pn * 4);
+      this.partColAttr.needsUpdate = true;
+
+      this.partExtAttr.clearUpdateRanges();
+      this.partExtAttr.addUpdateRange(0, pn * 2);
+      this.partExtAttr.needsUpdate = true;
+
+      this.partGeo.setDrawRange(0, pn);
       this.partMat.uniforms.uScale.value = (H * DPR * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
     }
   }
@@ -503,9 +558,10 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
         const tx = next.x - prev.x, ty = next.y - prev.y, tz = next.z - prev.z;
         const vx = cx - qp.x, vy = cy - qp.y, vz = cz - qp.z;
         let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx;
-        const sl = Math.hypot(sx, sy, sz) || 1;
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1;
         const hw = width * (0.15 + 0.85 * t);
-        sx = (sx / sl) * hw; sy = (sy / sl) * hw; sz = (sz / sl) * hw;
+        const inv = hw / sl;
+        sx *= inv; sy *= inv; sz *= inv;
         ax = qp.x - sx; ay = qp.y - sy; az = qp.z - sz;
         bx = qp.x + sx; by = qp.y + sy; bz = qp.z + sz;
       }
@@ -523,9 +579,22 @@ void main(){float s=max(uSoft,0.001);float m=smoothstep(0.0,s,vUv.x)*smoothstep(
       rib.col[cOff] = r; rib.col[cOff + 1] = g; rib.col[cOff + 2] = b; rib.col[cOff + 3] = a;
       rib.col[cOff + 4] = r; rib.col[cOff + 5] = g; rib.col[cOff + 6] = b; rib.col[cOff + 7] = a;
     }
-    rib.geo.attributes.position.needsUpdate = true;
-    rib.geo.attributes.uv.needsUpdate = true;
-    rib.geo.attributes.aCol.needsUpdate = true;
+    const vertCount = n * 2;
+    const posA = rib.geo.attributes.position as THREE.BufferAttribute;
+    posA.clearUpdateRanges();
+    posA.addUpdateRange(0, vertCount * 3);
+    posA.needsUpdate = true;
+
+    const uvA = rib.geo.attributes.uv as THREE.BufferAttribute;
+    uvA.clearUpdateRanges();
+    uvA.addUpdateRange(0, vertCount * 2);
+    uvA.needsUpdate = true;
+
+    const colA = rib.geo.attributes.aCol as THREE.BufferAttribute;
+    colA.clearUpdateRanges();
+    colA.addUpdateRange(0, vertCount * 4);
+    colA.needsUpdate = true;
+
     rib.geo.setDrawRange(0, (n - 1) * 6);
     const mat = rib.mesh.material as THREE.ShaderMaterial;
     mat.uniforms.uSoft.value = soft;
