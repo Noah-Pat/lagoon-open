@@ -1,13 +1,12 @@
 import * as THREE from "three";
 import { L, lerp, NETH, POST_H, POST_X, TAU } from "../core/constants";
 import type { RGB } from "../core/types";
-import { vnoise2 } from "./textures";
 
 export const WHITE: RGB = [1, 1, 1];
 export const rgb = (a: RGB): THREE.Color => new THREE.Color().setRGB(a[0], a[1], a[2]);
 const BOX_FACES: Array<[RGB, RGB, RGB]> = [
   [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]],
-  [[0, 1, 0], [0, 0, -1], [1, 0, 0]], [[0, -1, 0], [0, 0, 1], [1, 0, 0]],
+  [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [0, 0, -1], [1, 0, 0]],
   [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
 ];
 const QUAD_PTS: Array<[number, number]> = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
@@ -80,65 +79,7 @@ export const buildPrim = (fn: (b: MeshBuilder) => void): THREE.BufferGeometry =>
 
 const netTop = (x: number) => { const ax = Math.abs(x) / POST_X; return NETH + (POST_H - NETH) * ax * ax; };
 
-export const ISLANDS: Array<[number, number, number, number, number, RGB]> = [
-  [-58, 92, 26, 13, 18, [0.16, 0.24, 0.20]], [-22, 108, 16, 7.5, 12, [0.18, 0.25, 0.22]],
-  [48, 98, 22, 10.5, 16, [0.15, 0.22, 0.19]], [82, 74, 18, 8, 14, [0.17, 0.24, 0.20]], [-86, 56, 20, 9, 15, [0.16, 0.23, 0.20]],
-];
-
-export function islandPoint(def: [number, number, number, number, number, RGB], a: number, t: number): [number, number, number] {
-  const [cx, cz, rx, h, rz] = def;
-  const cr = (1 - t * 0.96) * (0.82 + 0.18 * Math.sin(a * 3 + cx) + 0.1 * Math.cos(a * 5 + cz));
-  return [cx + Math.cos(a) * rx * cr, -1.6 + t ** 0.85 * h, cz + Math.sin(a) * rz * cr];
-}
-
-function buildCrowdGeos() {
-  const hairShort = new THREE.SphereGeometry(1, 10, 6, 0, TAU, 0, Math.PI * 0.52);
-  hairShort.scale(0.114, 0.104, 0.114); hairShort.rotateX(-0.34); hairShort.translate(0, 0.70, -0.005);
-  const mkArm = (s: number) => buildPrim((b) => { b.addBox(s * 0.05, -0.17, 0.02, 0.042, 0.14, 0.042, WHITE); b.addSphere(s * 0.05, -0.32, 0.02, 0.044, 0.044, 0.044, 6, 4, WHITE); });
-  return {
-    head: buildPrim((b) => {
-      b.addCyl(0, 0.54, 0, 0.045, 0.048, 0, 0.09, 8, WHITE);
-      b.addSphere(0, 0.68, 0.01, 0.105, 0.115, 0.105, 10, 8, WHITE);
-      for (const s of [-1, 1]) b.addSphere(s * 0.038, 0.695, 0.098, 0.014, 0.015, 0.01, 6, 4, [0.16, 0.14, 0.14]);
-    }),
-    hairShort,
-    hairLong: buildPrim((b) => {
-      b.addSphere(0, 0.71, -0.012, 0.116, 0.108, 0.118, 10, 7, WHITE);
-      b.addBox(0, 0.61, -0.075, 0.108, 0.11, 0.048, WHITE);
-      for (const s of [-1, 1]) b.addBox(s * 0.098, 0.62, -0.01, 0.028, 0.095, 0.065, WHITE);
-    }),
-    hairBun: buildPrim((b) => { b.addSphere(0, 0.705, -0.008, 0.113, 0.102, 0.113, 10, 6, WHITE); b.addSphere(0, 0.815, -0.055, 0.055, 0.052, 0.055, 8, 6, WHITE); }),
-    sunHat: buildPrim((b) => {
-      b.addCyl(0, 0.745, 0.005, 0.215, 0.20, 0, 0.018, 14, WHITE);
-      b.addCyl(0, 0.76, 0.005, 0.112, 0.096, 0, 0.088, 12, WHITE);
-      b.addCyl(0, 0.762, 0.005, 0.116, 0.114, 0, 0.024, 12, [0.35, 0.35, 0.38]);
-    }),
-    shirt: buildPrim((b) => { b.addBox(0, 0.34, 0, 0.16, 0.21, 0.10, WHITE); b.addSphere(0, 0.53, 0, 0.16, 0.05, 0.10, 8, 4, WHITE); }),
-    shorts: buildPrim((b) => b.addBox(0, 0.08, 0.05, 0.15, 0.08, 0.13, WHITE)),
-    legs: buildPrim((b) => { for (const s of [-1, 1]) b.addCyl(s * 0.075, -0.14, 0.13, 0.044, 0.038, 0, 0.22, 7, WHITE); }),
-    shoes: buildPrim((b) => { for (const s of [-1, 1]) b.addBox(s * 0.075, -0.165, 0.165, 0.048, 0.032, 0.078, WHITE); }),
-    armR: mkArm(1), armL: mkArm(-1),
-    sleeveR: buildPrim((b) => b.addBox(0.05, -0.055, 0.02, 0.052, 0.07, 0.052, WHITE)),
-    sleeveL: buildPrim((b) => b.addBox(-0.05, -0.055, 0.02, 0.052, 0.07, 0.052, WHITE)),
-  };
-}
-
 export function createSharedGeos() {
-  const islands = buildPrim((b) => {
-    const sand: RGB = [0.68, 0.56, 0.36];
-    for (const def of ISLANDS) {
-      const col = def[5], segU = 48, segV = 16, base = b.v, row = segU + 1;
-      for (let j = 0; j <= segV; j++) for (let i = 0; i <= segU; i++) {
-        const t = j / segV, a = (i / segU) * TAU, [px, py, pz] = islandPoint(def, a, t);
-        const jit = (vnoise2(px * 0.4, pz * 0.4) - 0.5) * 0.12, k = 0.8 + t * 0.4 + jit;
-        const c: RGB = t < 0.16 ? sand : t < 0.22 ? [lerp(sand[0], col[0], 0.5), lerp(sand[1], col[1], 0.5), lerp(sand[2], col[2], 0.5)] : [col[0] * k, col[1] * k, col[2] * k];
-        const ny = 0.55 + 0.45 * t, nx = Math.cos(a) * (1 - t * 0.5), nz = Math.sin(a) * (1 - t * 0.5), nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-        b.vert(px, py + (t > 0.2 ? (vnoise2(px * 0.5, pz * 0.5) - 0.5) * 0.8 : 0), pz, nx / nl, ny / nl, nz / nl, i / segU, t, c);
-      }
-      for (let j = 0; j < segV; j++) for (let i = 0; i < segU; i++) { const a = base + j * row + i; b.quad(a, a + 1, a + row + 1, a + row); }
-    }
-  });
-  islands.computeVertexNormals();
 
   return {
     court: buildPrim((b) => {
@@ -162,8 +103,6 @@ export function createSharedGeos() {
       }
       for (let i = 0; i < 44; i++) { const k = i * 4; b.quad(k, k + 4, k + 5, k + 1); b.quad(k + 1, k + 5, k + 6, k + 2); b.quad(k + 2, k + 6, k + 7, k + 3); }
     }),
-    islands,
-    crowd: buildCrowdGeos(),
     gullWing: buildPrim((b) => {
       b.tri(b.vert(0, 0, 0.08, 0, 1, 0, 0, 0, WHITE), b.vert(0.45, 0.04, -0.02, 0, 1, 0, 1, 0.5, WHITE), b.vert(0, 0, -0.08, 0, 1, 0, 0, 1, WHITE));
     }),

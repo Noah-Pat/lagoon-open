@@ -303,25 +303,38 @@ export function mkPaverTex(aniso: number): THREE.CanvasTexture {
   return canvasTex(c, THREE.RepeatWrapping, true, aniso);
 }
 
+/** Facade tile of 8 x 8 windows: masonry, framed sashes with sky reflections, half-drawn blinds, and the matching night lights. */
 export function mkWindowTex(aniso: number): { map: THREE.CanvasTexture; lit: THREE.CanvasTexture } {
-  const [a, ga] = mkCanvas(256), [e, ge] = mkCanvas(256);
-  ga.fillStyle = "#c9c6bf"; ga.fillRect(0, 0, 256, 256);
-  ge.fillStyle = "#000"; ge.fillRect(0, 0, 256, 256);
-  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
-    const x = i * 32 + 5, y = j * 32 + 6;
-    ga.fillStyle = ihash(i, j + 77) < 0.5 ? "#2a3440" : "#34404c"; ga.fillRect(x, y, 22, 20);
-    ga.fillStyle = "rgba(255,255,255,0.08)"; ga.fillRect(x, y, 22, 6);
-    if (ihash(i, j + 91) < 0.38) { ge.fillStyle = ihash(i, j + 3) < 0.7 ? "#ffd59a" : "#cfe4ff"; ge.fillRect(x, y, 22, 20); }
+  const S = 1024, C = S / 8, [a, ga] = mkCanvas(S), [e, ge] = mkCanvas(S);
+  ga.fillStyle = "#cbc7be"; ga.fillRect(0, 0, S, S); ge.fillStyle = "#000"; ge.fillRect(0, 0, S, S);
+  for (let y = 0; y < S; y += 8) for (let x = -(y & 8); x < S; x += 16) { const v = ihash(x, y); ga.fillStyle = `rgba(${v < 0.5 ? "90,80,70" : "255,250,240"},${0.05 + Math.abs(v - 0.5) * 0.22})`; ga.fillRect(x, y, 15, 7); }
+  for (let j = 0; j < 8; j++) {
+    ga.fillStyle = "rgba(60,54,48,0.22)"; ga.fillRect(0, j * C + C - 9, S, 5); ga.fillStyle = "rgba(255,252,244,0.35)"; ga.fillRect(0, j * C + C - 14, S, 5);
+    for (let i = 0; i < 8; i++) {
+      const x = i * C + 24, y = j * C + 20, w = 80, h = 82, r = ihash(i, j + 77), blind = ihash(i, j + 51) < 0.45 ? h * (0.15 + ihash(i, j + 52) * 0.45) : 0;
+      ga.fillStyle = "rgba(40,36,32,0.45)"; ga.fillRect(x - 6, y - 4, w + 12, h + 8);
+      ga.fillStyle = "#ece8de"; ga.fillRect(x - 5, y - 5, w + 10, h + 9); ga.fillRect(x - 10, y + h + 3, w + 20, 7);
+      const gr = ga.createLinearGradient(x, y, x + w * 0.5, y + h); gr.addColorStop(0, r < 0.5 ? "#7d9db4" : "#6a8aa4"); gr.addColorStop(0.45, "#3a4e60"); gr.addColorStop(1, "#1c2733");
+      ga.fillStyle = gr; ga.fillRect(x, y, w, h);
+      if (blind) { ga.fillStyle = "rgba(226,218,200,0.85)"; ga.fillRect(x, y, w, blind); ga.fillStyle = "rgba(120,110,95,0.35)"; for (let k = 4; k < blind; k += 6) ga.fillRect(x, y + k, w, 1.5); }
+      ga.fillStyle = "#ece8de"; ga.fillRect(x + w / 2 - 2.5, y, 5, h); ga.fillRect(x, y + h * 0.42, w, 4);
+      if (ihash(i, j + 91) < 0.42) {
+        ge.fillStyle = ihash(i, j + 3) < 0.75 ? "#ffcf8e" : "#cfe0ff"; ge.globalAlpha = 0.55 + 0.45 * ihash(i, j + 5); ge.fillRect(x, y + blind * 0.6, w, h - blind * 0.6); ge.globalAlpha = 1;
+        ge.fillStyle = "#000"; ge.fillRect(x + w / 2 - 2.5, y, 5, h); ge.fillRect(x, y + h * 0.42, w, 4);
+      }
+    }
   }
   return { map: canvasTex(a, THREE.RepeatWrapping, true, aniso), lit: canvasTex(e, THREE.RepeatWrapping, true, aniso) };
 }
 
 export function mkGlassTex(aniso: number): THREE.CanvasTexture {
-  const [c, g] = mkCanvas(256);
-  g.fillStyle = "#9fb4c4"; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 8; i++) {
-    g.fillStyle = "#5a6670"; g.fillRect(0, i * 32, 256, 6);
-    g.fillStyle = "#3d464e"; g.fillRect(i * 32, 0, 3, 256);
+  const S = 512, C = S / 8, [c, g] = mkCanvas(S);
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const v = ihash(i, j + 7), gr = g.createLinearGradient(0, j * C, 0, (j + 1) * C);
+    gr.addColorStop(0, `hsl(${204 + v * 10} ${26 + v * 14}% ${66 + v * 10}%)`); gr.addColorStop(1, `hsl(208 30% ${50 + v * 12}%)`);
+    g.fillStyle = gr; g.fillRect(i * C, j * C, C, C);
+    g.fillStyle = "#69767f"; g.fillRect(i * C, j * C, C, 13); g.fillStyle = "#cfd8dd"; g.fillRect(i * C, j * C + 12, C, 2);
+    g.fillStyle = "#4b565e"; g.fillRect(i * C, j * C, 4, C); g.fillStyle = "rgba(255,255,255,0.35)"; g.fillRect(i * C + 4, j * C, 1.5, C);
   }
   return canvasTex(c, THREE.RepeatWrapping, true, aniso);
 }
@@ -493,7 +506,67 @@ export function mkNumberTex(num: number, col: RGB, aniso: number): THREE.CanvasT
   return canvasTex(c, THREE.ClampToEdgeWrapping, true, aniso);
 }
 
+/** 1024 atlas read by the leaf cards in flora.glb: leaf spray, palm frond, grass, lavender and flowers. */
+function mkFoliageTex(aniso: number): THREE.DataTexture {
+  const S = 1024, H = S / 2, [, g] = mkCanvas(S);
+  let n = 0;
+  const rnd = (a: number, b: number) => a + (b - a) * ihash(++n, 77);
+  const hsl = (h: number, s: number, l: number) => `hsl(${h} ${s}% ${l}%)`;
+  const leaf = (x: number, y: number, ang: number, len: number, wid: number, h: number, s: number, l: number) => {
+    g.save(); g.translate(x, y); g.rotate(ang);
+    const gr = g.createLinearGradient(0, 0, len, 0); gr.addColorStop(0, hsl(h + 8, s, l * 0.62)); gr.addColorStop(0.6, hsl(h, s, l)); gr.addColorStop(1, hsl(h - 10, s, l * 1.22));
+    g.fillStyle = gr; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(len * 0.42, -wid, len, 0); g.quadraticCurveTo(len * 0.42, wid, 0, 0); g.fill();
+    g.strokeStyle = hsl(h - 14, s * 0.8, l * 1.3); g.globalAlpha = 0.55; g.lineWidth = Math.max(1, wid * 0.10); g.beginPath(); g.moveTo(len * 0.05, 0); g.lineTo(len * 0.9, 0); g.stroke(); g.restore();
+  };
+  const cell = (x: number, y: number, w: number, h: number, draw: () => void) => { g.save(); g.beginPath(); g.rect(x + 3, y + 3, w - 6, h - 6); g.clip(); g.translate(x, y); draw(); g.restore(); };
+
+  cell(0, 0, H, H, () => {
+    for (let ring = 0; ring < 4; ring++) for (let i = 0, k = [26, 22, 16, 9][ring]; i < k; i++) {
+      const a = (i / k) * TAU + rnd(-0.2, 0.2), r = [138, 92, 48, 8][ring] * rnd(0.85, 1.1);
+      leaf(H / 2 + Math.cos(a) * r, H / 2 + Math.sin(a) * r, a + rnd(-0.6, 0.6), rnd(78, 112), rnd(24, 36), rnd(88, 112), rnd(40, 52), rnd(24, 31) + ring * 3.2);
+    }
+  });
+  cell(H, 0, H, H, () => {
+    for (let i = 0; i < 46; i++) for (const s of [-1, 1]) {
+      const t = i / 45, x = 14 + t * (H - 40), len = (H * 0.5 - 8) * Math.min(1, 0.45 + t * 2.2) * (1 - 0.72 * t ** 3) * rnd(0.88, 1.02);
+      leaf(x, H / 2, s * (1.12 - t * 0.62 + rnd(-0.05, 0.05)), len, rnd(7.5, 10.5), rnd(82, 104), rnd(42, 54), rnd(25, 34));
+    }
+    g.strokeStyle = hsl(66, 38, 42); g.lineCap = "round";
+    for (let i = 0; i < 40; i++) { g.lineWidth = 9 - i * 0.19; g.beginPath(); g.moveTo((i / 40) * (H - 14), H / 2); g.lineTo(((i + 1) / 40) * (H - 14), H / 2); g.stroke(); }
+  });
+  cell(0, H, H, H, () => { for (let i = 0; i < 60; i++) { const x = H / 2 + rnd(-150, 150); leaf(x, H, -Math.PI / 2 + (x - H / 2) / 520 + rnd(-0.32, 0.32), rnd(250, 490), rnd(9, 15), rnd(74, 100), rnd(38, 50), rnd(28, 40)); } });
+  cell(H, H, H / 2, H, () => {
+    for (let i = 0; i < 26; i++) leaf(H / 4 + rnd(-52, 52), H, -Math.PI / 2 + rnd(-0.4, 0.4), rnd(130, 240), rnd(6, 10), rnd(92, 112), 26, rnd(34, 44));
+    for (let i = 0; i < 9; i++) {
+      const x0 = H / 4 + rnd(-34, 34), x1 = 22 + (i / 8) * (H / 2 - 44), y1 = rnd(24, 120);
+      g.strokeStyle = hsl(100, 24, 40); g.lineWidth = 4; g.beginPath(); g.moveTo(x0, H); g.quadraticCurveTo(x0, H * 0.5, x1, y1); g.stroke();
+      for (let k = 0; k < 26; k++) { const t = k / 25; g.fillStyle = hsl(rnd(258, 280), rnd(38, 56), rnd(48, 68)); g.beginPath(); g.ellipse(x1 + (x0 - x1) * t * t * 0.4 + rnd(-9, 9) * (0.4 + t), y1 + t * 150, rnd(5, 9), rnd(6, 10), 0, 0, TAU); g.fill(); }
+    }
+  });
+  cell(H * 1.5, H, H / 2, H, () => {
+    for (let i = 0; i < 34; i++) leaf(H / 4 + rnd(-40, 40), H - rnd(0, 60), -Math.PI / 2 + rnd(-1.1, 1.1), rnd(120, 230), rnd(20, 32), rnd(92, 118), rnd(38, 48), rnd(24, 34));
+    for (let i = 0; i < 15; i++) {
+      const x = rnd(30, H / 2 - 30), y = rnd(50, H * 0.62), r = rnd(20, 31), hue = [344, 12, 42, 328][i % 4];
+      for (let k = 0; k < 6; k++) { const a = (k / 6) * TAU + i; g.fillStyle = hsl(hue, 78, rnd(60, 74)); g.beginPath(); g.ellipse(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55, r * 0.55, r * 0.4, a, 0, TAU); g.fill(); }
+      g.fillStyle = hsl(48, 90, 62); g.beginPath(); g.arc(x, y, r * 0.24, 0, TAU); g.fill();
+    }
+  });
+  // Give clear texels a leaf colour, otherwise the mip chain pulls black fringes into every edge.
+  const px = new Uint8Array(g.getImageData(0, 0, S, S).data.buffer);
+  for (let i = 0; i < px.length; i += 4) if (px[i + 3] < 8) { px[i] = 62; px[i + 1] = 92; px[i + 2] = 40; px[i + 3] = 0; }
+  const t = dataTex(px, S, S, THREE.ClampToEdgeWrapping, true, aniso); t.flipY = false; // glTF UV origin
+  return t;
+}
+
+/** Sea floor baked by build_environment.py: R is height, G is lagoon tint. */
+function loadShoreMap(): THREE.Texture {
+  const t = new THREE.TextureLoader().load("./models/env/shore.png");
+  t.flipY = false; t.colorSpace = THREE.NoColorSpace;
+  return t;
+}
+
 export interface TextureBundle {
+  foliage: THREE.Texture; shore: THREE.Texture;
   aniso: number;
   getCourt: (venueId: VenueId) => CourtTexSet;
   getDeck: (venueId: VenueId) => { map: THREE.Texture; normal: THREE.Texture };
@@ -521,6 +594,6 @@ export function createTextures(aniso: number): TextureBundle {
     },
     net: mkNetTex(aniso),
     ball: mkBallTex(aniso),
-    waterN: mkWaterNormals(aniso),
+    waterN: mkWaterNormals(aniso), foliage: mkFoliageTex(aniso), shore: loadShoreMap(),
   };
 }

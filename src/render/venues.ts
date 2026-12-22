@@ -1,15 +1,51 @@
 import * as THREE from "three";
-import { FLOODLIGHT_XZ, L, LANTERN_XZ, lerp, NET, NETH, POST_H, POST_X, smoothstep, TAU, VENUES } from "../core/constants";
+import { FLOODLIGHT_XZ, L, LANTERN_XZ, lerp, NET, NETH, POST_H, POST_X, smoothstep, VENUES } from "../core/constants";
 import type { GameState, RGB, SkyPreset, VenueId } from "../core/types";
 import type { NetHitState } from "../physics/ballPhysics";
 import { AssetManager, cloneWithFreshMaterials, type ModelKey } from "./assets";
-import { buildPrim, ISLANDS, islandPoint, type SharedGeos, WHITE } from "./geometry";
+import { buildPrim, type MeshBuilder, type SharedGeos, WHITE } from "./geometry";
 import { baseMatName, createInstancedPropMeshes, forEachMaterial, freezeStaticMatrices } from "./meshOptimize";
+import { buildScenery, type Scenery, windUniforms } from "./scenery";
 import { buildCityVenue, buildClassicVenue, type CityVenueBuild, type ClassicVenueBuild } from "./stadiumVenues";
 import { ihash, type TextureBundle } from "./textures";
 
 const vcMat = (rough = 0.75, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: 0, ...extra });
+
+/** Two slatted timber stands with a central aisle, a panelled back and bunting on the rear posts. */
+function addGrandstands(b: MeshBuilder, frame: RGB, panel: RGB): void {
+  const Z0 = 3.2, Z1 = 19.2, ZC = (Z0 + Z1) / 2, ZH = (Z1 - Z0) / 2, dark: RGB = [frame[0] * 0.5, frame[1] * 0.5, frame[2] * 0.5];
+  const flags: RGB[] = [[0.92, 0.26, 0.16], [0.97, 0.94, 0.86], [0.96, 0.70, 0.16], [0.12, 0.58, 0.56]];
+  for (const sx of [-1, 1]) {
+    for (let r = 0; r < 3; r++) {
+      const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
+      for (let k = 0; k < 3; k++) for (let m = 0; m < 5; m++) { // three boards deep, five boards long, each a slightly different plank
+        const t = 0.80 + 0.34 * ihash(k + r * 3 + (sx + 1) * 20, m), len = ZH / 5;
+        b.addBox(sx * (x - 0.19 + k * 0.19), y, Z0 + len * (2 * m + 1), 0.088, 0.035, len - 0.012, [0.52 * t, 0.31 * t, 0.16 * t]);
+      }
+      for (let k = 0; k < 3; k++) b.addBox(sx * (x - 0.285), y - 0.10 - k * 0.145, ZC, 0.012, 0.062, ZH, k & 1 ? frame : dark);
+      for (const ez of [Z0, Z1]) b.addBox(sx * (x + 0.02), (y - 0.04) / 2, ez, 0.30, (y - 0.04) / 2, 0.035, frame);
+      b.addBox(sx * (x - 0.02), y + 0.045, NET - 0.7, 0.27, 0.012, 0.5, [0.50, 0.44, 0.35]); // aisle treads
+      b.addBox(sx * (x - 0.02), y + 0.05, NET - 1.17, 0.27, 0.014, 0.025, panel); b.addBox(sx * (x - 0.02), y + 0.05, NET - 0.23, 0.27, 0.014, 0.025, panel);
+    }
+    const bx = sx * 11.95;
+    b.addBox(bx, 1.62, ZC, 0.03, 0.42, ZH, panel); b.addBox(bx, 2.06, ZC, 0.055, 0.03, ZH + 0.05, [0.95, 0.91, 0.82]); b.addBox(bx, 0.62, ZC, 0.025, 0.58, ZH, dark);
+    for (let i = 0; i <= 5; i++) {
+      const z = lerp(Z0, Z1, i / 5);
+      b.addCyl(bx + sx * 0.06, 0, z, 0.05, 0.04, 0, 3.05, 8, frame); b.addSphere(bx + sx * 0.06, 3.09, z, 0.07, 0.07, 0.07, 8, 6, [0.93, 0.72, 0.28]);
+      if (i === 5) continue;
+      const z1 = lerp(Z0, Z1, (i + 1) / 5), sag = (t: number) => 2.98 - Math.sin(t * Math.PI) * 0.30;
+      for (let k = 0; k < 9; k++) {
+        const ta = k / 9, tb = (k + 1) / 9, za = lerp(z, z1, ta), zb = lerp(z, z1, tb), ya = sag(ta), yb = sag(tb), fx = bx + sx * 0.06, col = flags[(k + i) % 4];
+        b.addBox(fx, (ya + yb) / 2, (za + zb) / 2, 0.008, 0.012, (zb - za) / 2, [0.9, 0.88, 0.8]);
+        for (const n of [-1, 1]) {
+          const v = [[ya, za + 0.03], [yb, zb - 0.03], [(ya + yb) / 2 - 0.26, (za + zb) / 2]].map(([vy, vz]) => b.vert(fx + n * 0.004, vy, vz, n, 0, 0, 0, 0, col));
+          if (n > 0) b.tri(v[0], v[1], v[2]); else b.tri(v[0], v[2], v[1]);
+        }
+      }
+    }
+  }
+}
 
 function buildPierTrimGeo(deckHalfX: number, deckZMin: number, deckZMax: number, trimCol: RGB, railCol: RGB): THREE.BufferGeometry {
   return buildPrim((b) => {
@@ -34,58 +70,7 @@ function buildPierTrimGeo(deckHalfX: number, deckZMin: number, deckZMax: number,
         }
       }
     }
-    const xs = [10.35, 10.95, 11.55], ys = [0.46, 0.94, 1.42];
-    for (const side of [-1, 1]) for (let r = 0; r < 3; r++) {
-      b.addBox(side * xs[r], ys[r], 11.2, 0.26, 0.045, 7.9, [0.58, 0.34, 0.18]);
-      for (let z = 4.2; z <= 18.5; z += 3.5) b.addBox(side * xs[r], ys[r] * 0.5, z, 0.06, ys[r] * 0.5, 0.07, [0.22, 0.13, 0.08]);
-    }
-  });
-}
-
-function buildIslandPalmGeometry(): THREE.BufferGeometry {
-  return buildPrim((b) => {
-    const ringStarts: number[] = [];
-    let px = 0, py = 0;
-    for (let r = 0; r <= 8; r++) {
-      const t = r / 8, cx = Math.sin(t * 1.15) * 0.85, cy = t * 5.3, rad = lerp(0.24, 0.095, t);
-      const tx = Math.cos(t * 1.15) * 0.9775, tl = Math.sqrt(tx * tx + 5.3 * 5.3) || 1, rx = 5.3 / tl, ry = -tx / tl;
-      const col: RGB = r & 1 ? [0.26, 0.17, 0.10] : [0.19, 0.12, 0.07];
-      ringStarts.push(b.v);
-      for (let s = 0; s <= 7; s++) {
-        const a = (s / 7) * TAU, ca = Math.cos(a), sa = Math.sin(a);
-        b.vert(cx + ca * rx * rad, cy + ca * ry * rad, sa * rad, ca * rx, ca * ry, sa, s / 7, t * 4, col);
-      }
-      px = cx; py = cy;
-    }
-    for (let r = 0; r < 8; r++) for (let s = 0; s < 7; s++) b.quad(ringStarts[r] + s, ringStarts[r + 1] + s, ringStarts[r + 1] + s + 1, ringStarts[r] + s + 1);
-    b.addSphere(px, py - 0.06, 0, 0.24, 0.22, 0.24, 7, 5, [0.16, 0.11, 0.06]);
-
-    const tiers = [[5, 0, 2.75, 0.92, 0.90, 0.44, 0.08], [6, 0.52, 3.15, 0.44, 1.42, 0.48, -0.02]];
-    const steps = [0, 0.26, 0.56, 0.82, 1], widths = [0.06, 0.88, 1, 0.58, 0];
-    tiers.forEach(([cnt, off, len, rise, droop, wid, yOff], ti) => {
-      for (let f = 0; f < cnt; f++) {
-        const yaw = ((f + off) / cnt) * TAU, dx = Math.sin(yaw), dz = Math.cos(yaw), lx = dz, lz = -dx;
-        const lenVar = len * (0.92 + ((f * 37 + ti * 13) % 7) * 0.026);
-        const colMain: RGB = (f + ti) & 1 ? [0.12, 0.30, 0.13] : [0.08, 0.23, 0.10], rowBase: number[] = [];
-        for (let k = 0; k < 5; k++) {
-          const s = steps[k], dist = s * lenVar, sy = py + yOff + Math.sin(s * Math.PI * 0.78) * rise - s * s * droop;
-          const hw = widths[k] * wid, ridge = hw * 0.22, sx = px + dx * dist, sz = dz * dist;
-          const col: RGB = k >= 3 ? [0.15, 0.34, 0.14] : colMain;
-          rowBase.push(b.v);
-          if (k === 4) { for (let d = 0; d < 3; d++) b.vert(sx, sy, sz, 0, 1, 0, 0.5, 1, col); }
-          else {
-            b.vert(sx - lx * hw, sy - ridge, sz - lz * hw, -lx * 0.35, 0.93, -lz * 0.35, 0, s, col);
-            b.vert(sx, sy + ridge * 0.45, sz, 0, 1, 0, 0.5, s, col);
-            b.vert(sx + lx * hw, sy - ridge, sz + lz * hw, lx * 0.35, 0.93, lz * 0.35, 1, s, col);
-          }
-        }
-        for (let k = 0; k < 4; k++) {
-          const a = rowBase[k], c = rowBase[k + 1];
-          if (k === 3) { b.tri(a, c + 1, a + 1); b.tri(a + 1, c + 1, a + 2); }
-          else { b.quad(a, c, c + 1, a + 1); b.quad(a + 1, c + 1, c + 2, a + 2); }
-        }
-      }
-    });
+    addGrandstands(b, railCol, trimCol);
   });
 }
 
@@ -101,7 +86,6 @@ export class VenueManager {
   public trophyDisplay = new THREE.Group();
   public trainingBasket = new THREE.Group();
   public mirrorHidden: THREE.Object3D[] = [];
-  public gtaoHidden: THREE.Object3D[] = [];
 
   private pierWorld = new THREE.Group();
   private classicBuild: ClassicVenueBuild | null = null;
@@ -132,6 +116,7 @@ export class VenueManager {
   private floodEmissives: THREE.MeshStandardMaterial[] = [];
   private lampEmissives: THREE.MeshStandardMaterial[] = [];
   private venueLampEmissives: THREE.MeshStandardMaterial[] = [];
+  private scenery: Scenery;
   private lazyMounted = new Set<string>();
 
   constructor(scene: THREE.Scene, private textures: TextureBundle, geos: SharedGeos, private assets: AssetManager) {
@@ -147,7 +132,7 @@ export class VenueManager {
 
     const pierCourt = textures.getCourt("pier");
     this.courtMat = new THREE.MeshStandardMaterial({ map: pierCourt.map, roughnessMap: pierCourt.rough, normalMap: pierCourt.normal, roughness: 1, metalness: 0 });
-    this.courtMat.normalScale.set(0.6, 0.6);
+    this.courtMat.normalScale.set(0.2, 0.2);
     const courtMesh = new THREE.Mesh(geos.court, this.courtMat); courtMesh.receiveShadow = true; freezeStaticMatrices(courtMesh);
     this.pierWorld.add(courtMesh); this.mirrorHidden.push(courtMesh);
 
@@ -175,14 +160,12 @@ export class VenueManager {
     }), vcMat(0.76));
     pierBackRail.castShadow = true; freezeStaticMatrices(pierBackRail); this.backdropGroups.pier.add(pierBackRail);
 
-    const islands = new THREE.Mesh(geos.islands, vcMat(0.95)); freezeStaticMatrices(islands);
-    this.pierWorld.add(islands); this.gtaoHidden.push(islands);
-    if (assets.models.props.lighthouse) {
-      const lh = cloneWithFreshMaterials(assets.models.props.lighthouse);
-      lh.position.set(48, 7.6, 98); lh.traverse((o) => { o.castShadow = false; });
-      this.collectEmissives(lh, "Mat_LampGlow", this.lampEmissives); freezeStaticMatrices(lh);
-      this.pierWorld.add(lh); this.gtaoHidden.push(lh);
-    }
+    const lh = cloneWithFreshMaterials(assets.models.props.lighthouse), lamp = new THREE.Vector3(48, 22, 98);
+    lh.position.set(48, 7.6, 98); lh.traverse((o) => { o.castShadow = false; });
+    this.collectEmissives(lh, "Mat_LampGlow", this.lampEmissives); freezeStaticMatrices(lh);
+    lh.traverse((o) => { if ((o as THREE.Mesh).isMesh && this.lampEmissives.includes((o as THREE.Mesh).material as THREE.MeshStandardMaterial)) new THREE.Box3().setFromObject(o).getCenter(lamp); });
+    this.scenery = buildScenery(assets, textures, lamp);
+    this.pierWorld.add(this.scenery.group, lh);
 
     this.netGeo = geos.net; this.tapeGeo = geos.netTape;
     this.netBase = (this.netGeo.attributes.position.array as Float32Array).slice();
@@ -192,7 +175,7 @@ export class VenueManager {
       [this.tapeGeo, vcMat(0.8, { side: THREE.DoubleSide })],
     ] as Array<[THREE.BufferGeometry, THREE.Material]>) {
       const m = new THREE.Mesh(geo, mat); m.position.z = NET; m.castShadow = true; freezeStaticMatrices(m);
-      this.root.add(m); this.mirrorHidden.push(m); this.gtaoHidden.push(m);
+      this.root.add(m); this.mirrorHidden.push(m);
     }
 
     this.buildCourtsideProps();
@@ -207,14 +190,14 @@ export class VenueManager {
     for (const bt of [{ x: -34, z: 54, s: 1.35, dir: 1, sp: 0.7 }, { x: 42, z: 72, s: 1.15, dir: -1, sp: 0.5 }]) {
       const obj = cloneWithFreshMaterials(assets.models.props.sailboat);
       obj.traverse((o) => { o.castShadow = false; }); obj.rotation.order = "YXZ"; obj.scale.setScalar(bt.s);
-      this.pierWorld.add(obj); this.boats.push({ obj, ...bt }); this.gtaoHidden.push(obj);
+      this.pierWorld.add(obj); this.boats.push({ obj, ...bt });
     }
 
     const gullMat = new THREE.MeshStandardMaterial({ color: 0xf6f4ee, roughness: 0.8, side: THREE.DoubleSide });
     const gullBodyGeo = buildPrim((b) => { b.addSphere(0, 0, 0, 0.12, 0.08, 0.34, 10, 7, WHITE); b.addSphere(0, 0.04, 0.30, 0.07, 0.07, 0.08, 8, 6, WHITE); });
     this.gullBodyIm = new THREE.InstancedMesh(gullBodyGeo, gullMat, 6);
     this.gullWingIm = new THREE.InstancedMesh(geos.gullWing, gullMat, 12);
-    for (const im of [this.gullBodyIm, this.gullWingIm]) { im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pierWorld.add(im); this.gtaoHidden.push(im); }
+    for (const im of [this.gullBodyIm, this.gullWingIm]) { im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.pierWorld.add(im); }
   }
 
   private collectEmissives(root: THREE.Object3D, matName: string, out: THREE.MeshStandardMaterial[]): void {
@@ -230,11 +213,11 @@ export class VenueManager {
   private buildCourtsideProps(): void {
     const a = this.assets.models.props;
     const chair = cloneWithFreshMaterials(a.umpire_chair); chair.position.set(-7.35, 0, NET); freezeStaticMatrices(chair);
-    this.pierWorld.add(chair); this.mirrorHidden.push(chair);
+    this.root.add(chair); this.mirrorHidden.push(chair);
 
     for (const [bx, bz, ry, side] of [[7.75, NET + 2.5, 0, 0], [-7.75, NET - 2.9, Math.PI, 1]] as Array<[number, number, number, 0 | 1]>) {
       const bu = cloneWithFreshMaterials(a.bench_umbrella); bu.position.set(bx, 0, bz); bu.rotation.y = ry; freezeStaticMatrices(bu);
-      this.pierWorld.add(bu); this.umbrellas.push({ obj: bu, side }); this.mirrorHidden.push(bu);
+      this.root.add(bu); this.umbrellas.push({ obj: bu, side }); this.mirrorHidden.push(bu);
     }
 
     const sb = cloneWithFreshMaterials(a.scoreboard_led); sb.position.set(7.4, 0, NET - 5.2); sb.rotation.y = Math.PI + 0.36; freezeStaticMatrices(sb);
@@ -244,23 +227,9 @@ export class VenueManager {
     this.instancedPalms = createInstancedPropMeshes(a.palm_tree, this.palmSpots.map((s) => ({ x: s.x, y: 0, z: s.z, ry: s.ry })), { castShadow: true, receiveShadow: true, dynamic: true });
     this.pierWorld.add(...this.instancedPalms);
 
-    const islandPalms = new THREE.InstancedMesh(buildIslandPalmGeometry(), vcMat(0.88, { side: THREE.DoubleSide }), ISLANDS.length * 3);
-    const dummy = new THREE.Object3D();
-    let idx = 0;
-    ISLANDS.forEach((def, k) => {
-      for (let i = 0; i < 3; i++) {
-        const [ix, iy, iz] = islandPoint(def, ihash(i, k * 13 + 1) * TAU, 0.2 + 0.22 * ihash(i + 5, k)), sc = 1.45 + ihash(i, k + 40) * 0.7;
-        dummy.position.set(ix, iy - 0.55 * sc, iz); dummy.scale.setScalar(sc);
-        dummy.rotation.set((ihash(i, 3) - 0.5) * 0.18, ihash(i, k + 50) * TAU, (ihash(i, 4) - 0.5) * 0.18); dummy.updateMatrix();
-        islandPalms.setMatrixAt(idx++, dummy.matrix);
-      }
-    });
-    islandPalms.instanceMatrix.needsUpdate = true; freezeStaticMatrices(islandPalms);
-    this.pierWorld.add(islandPalms); this.gtaoHidden.push(islandPalms);
-
     const mountInst = (tpl: THREE.Group, insts: Array<{ x: number; y: number; z: number; ry: number }>, matName: string, out: THREE.MeshStandardMaterial[]) => {
       for (const im of createInstancedPropMeshes(tpl, insts, { castShadow: true, receiveShadow: true })) {
-        this.collectEmissives(im, matName, out); freezeStaticMatrices(im); this.pierWorld.add(im); this.gtaoHidden.push(im);
+        this.collectEmissives(im, matName, out); freezeStaticMatrices(im); this.pierWorld.add(im);
       }
     };
     mountInst(a.pier_lantern, LANTERN_XZ.map(([x, z]) => ({ x, y: 0, z, ry: x < 0 ? Math.PI : 0 })), "Mat_LanternGlow", this.lanternEmissives);
@@ -281,6 +250,8 @@ export class VenueManager {
     this.activeVenue = venueId;
     const isCoastal = venueId === "pier" || venueId === "cove" || venueId === "terrace";
     this.pierWorld.visible = isCoastal;
+    const uCols = VENUES[venueId].umbrellaColors;
+    for (const u of this.umbrellas) forEachMaterial(u.obj, (m) => { if (baseMatName(m) === "Mat_CanopyA") (m as THREE.MeshStandardMaterial).color.setRGB(...uCols[u.side]); });
 
     if (venueId === "cove") {
       this.ensureLazy("coral_cove_arch", (m) => {
@@ -295,13 +266,13 @@ export class VenueManager {
         this.backdropGroups.terrace.add(p); if (this.lastPreset) this.applyPresetGlow(this.lastPreset);
       });
     } else if (venueId === "classic" && !this.classicBuild) {
-      this.classicBuild = buildClassicVenue(this.textures); this.root.add(this.classicBuild.group);
-      this.gtaoHidden.push(...this.classicBuild.gtaoHidden); this.mirrorHidden.push(...this.classicBuild.mirrorHidden);
+      this.classicBuild = buildClassicVenue(this.textures, this.assets); this.root.add(this.classicBuild.group);
+      this.mirrorHidden.push(...this.classicBuild.mirrorHidden);
       if (this.lastPreset) this.classicBuild.applyPreset(this.lastPreset);
       if (this.lastBoardArgs) this.classicBuild.updateBoards(...this.lastBoardArgs);
     } else if (venueId === "city" && !this.cityBuild) {
-      this.cityBuild = buildCityVenue(this.textures); this.root.add(this.cityBuild.group);
-      this.gtaoHidden.push(...this.cityBuild.gtaoHidden); this.mirrorHidden.push(...this.cityBuild.mirrorHidden);
+      this.cityBuild = buildCityVenue(this.textures, this.assets); this.root.add(this.cityBuild.group);
+      this.mirrorHidden.push(...this.cityBuild.mirrorHidden);
       if (this.lastPreset) this.cityBuild.applyPreset(this.lastPreset);
     }
 
@@ -316,8 +287,6 @@ export class VenueManager {
         return new THREE.MeshStandardMaterial({ map: dt.map, normalMap: dt.normal, roughness: venueId === "cove" ? 0.86 : venueId === "terrace" ? 0.90 : 0.78 });
       })();
       for (const k of COASTAL_VENUES) this.trimMeshes[k].visible = this.backdropGroups[k].visible = k === venueId;
-      const uCols = VENUES[venueId].umbrellaColors;
-      for (const u of this.umbrellas) forEachMaterial(u.obj, (m) => { if (baseMatName(m) === "Mat_CanopyA") (m as THREE.MeshStandardMaterial).color.setRGB(...uCols[u.side]); });
     }
   }
 
@@ -328,6 +297,8 @@ export class VenueManager {
 
   public applyPresetGlow(pr: SkyPreset): void {
     this.lastPreset = pr;
+    windUniforms.uSunBack.value.set(...pr.sunDir).normalize(); windUniforms.uSunTint.value.setRGB(...pr.sunCol);
+    this.scenery.glow.emissiveIntensity = pr.lanternGlow * 0.9; this.scenery.life.applyPreset(pr);
     const setEm = (list: THREE.MeshStandardMaterial[], r: number, g: number, b: number, inten: number) => {
       for (const m of list) { m.emissive.setRGB(r, g, b); m.emissiveIntensity = inten; }
     };
@@ -354,6 +325,7 @@ export class VenueManager {
   }
 
   public animate(t: number, netHit: NetHitState): void {
+    windUniforms.uWind.value = t;
     const hit = netHit.amp > 0.001;
     if (hit || this.lastNetAnim < 0 || t - this.lastNetAnim >= 1 / 30) {
       this.lastNetAnim = t;
@@ -361,6 +333,7 @@ export class VenueManager {
       this.deformNetGeo(this.tapeGeo, this.tapeBase, t, hit, netHit);
     }
     if (this.pierWorld.visible) {
+      this.scenery.life.update(t);
       if (this.instancedPalms.length) {
         this.palmSpots.forEach((sp, i) => {
           const sw = Math.sin(t * 1.15 + i * 1.7) * 0.04;

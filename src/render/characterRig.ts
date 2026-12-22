@@ -10,7 +10,7 @@ export interface CharacterRig {
   uArmL: THREE.Object3D; lArmL: THREE.Object3D; uArmR: THREE.Object3D; lArmR: THREE.Object3D;
   racketSocketR: THREE.Object3D; racketSocketL: THREE.Object3D;
   uLegL: THREE.Object3D; lLegL: THREE.Object3D; uLegR: THREE.Object3D; lLegR: THREE.Object3D;
-  tailL: THREE.Object3D; tailR: THREE.Object3D; racketMount: THREE.Group; handedness: "right" | "left";
+  tailL: THREE.Object3D; tailR: THREE.Object3D; racketMount: THREE.Group; gripHand: THREE.Object3D | null; handedness: "right" | "left";
 }
 
 const numTexCache = new Map<string, THREE.CanvasTexture>();
@@ -26,7 +26,8 @@ export function buildCharacterRig(av: AvatarConfig, assets: AssetManager, aniso:
   const uLegL = req("Thigh_L"), lLegL = req("Shin_L"), uLegR = req("Thigh_R"), lLegR = req("Shin_R");
   const tailL = cloned.getObjectByName("HeadbandTail_L") || new THREE.Group(), tailR = cloned.getObjectByName("HeadbandTail_R") || new THREE.Group();
   const racketSocketR = cloned.getObjectByName("RacketSocket_R") || lArmR, racketSocketL = cloned.getObjectByName("RacketSocket_L") || lArmL;
-  const bones = [pelvis, chest, head, uArmL, lArmL, uArmR, lArmR, uLegL, lLegL, uLegR, lLegR, tailL, tailR];
+  const gripHand = withRacket ? cloned.getObjectByName(av.handedness === "left" ? "Hand_L" : "Hand_R") ?? null : null;
+  const bones = [pelvis, chest, head, uArmL, lArmL, uArmR, lArmR, uLegL, lLegL, uLegR, lLegR, tailL, tailR, ...(gripHand ? [gripHand] : [])];
   for (const b of [...bones, racketSocketR, racketSocketL]) b.rotation.order = "YXZ";
 
   for (const acc of [av.hair, av.hat !== "none" ? av.hat : ""]) {
@@ -53,7 +54,7 @@ export function buildCharacterRig(av: AvatarConfig, assets: AssetManager, aniso:
     nm.position.set(0, 0, -0.008); nm.rotation.set(0, Math.PI, 0); anchor.add(nm);
   }
 
-  const racketMount = new THREE.Group(); racketMount.rotation.order = "YXZ";
+  const racketMount = new THREE.Group(); racketMount.rotation.order = "YXZ"; racketMount.position.y = -0.055; // close the fist above the butt cap
   if (withRacket) {
     const rModel = assets.models.rackets[av.racket] || assets.models.rackets.coral;
     racketMount.userData.racketId = av.racket;
@@ -67,7 +68,7 @@ export function buildCharacterRig(av: AvatarConfig, assets: AssetManager, aniso:
     (av.handedness === "left" ? racketSocketL : racketSocketR).add(racketMount);
   }
 
-  return { root, pelvis, chest, head, uArmL, lArmL, uArmR, lArmR, racketSocketR, racketSocketL, uLegL, lLegL, uLegR, lLegR, tailL, tailR, racketMount, handedness: av.handedness };
+  return { root, pelvis, chest, head, uArmL, lArmL, uArmR, lArmR, racketSocketR, racketSocketL, uLegL, lLegL, uLegR, lLegR, tailL, tailR, racketMount, gripHand, handedness: av.handedness };
 }
 
 export function poseCharacterRig(C: CharacterRig, p: PlayerState, ball: BallState, now: number, dt: number, isNear: boolean, recordTrail = false): void {
@@ -88,14 +89,14 @@ export function poseCharacterRig(C: CharacterRig, p: PlayerState, ball: BallStat
   if (p.tossArm > 0) {
     const k = smoothstep(0, 1, p.tossArm);
     offRz = lerp(offRz, -2.55, k); offRx = lerp(offRx, 0.18, k); offFRx = lerp(offFRx, -0.15, k);
-    domRx = lerp(domRx, 0.62, k); domRz = lerp(domRz, 1.85, k); domFRx = lerp(domFRx, -1.60, k);
+    domRx = lerp(domRx, 0.35, k); domRz = lerp(domRz, 1.85, k); domFRx = lerp(domFRx, -1.35, k); rackRx = lerp(rackRx, -1.35, k); rackRz = lerp(0, -1.40, k);
     spineRy = lerp(spineRy, -0.32 * hs, k); pelvRy = lerp(pelvRy, -0.20 * hs, k);
   }
   if (p.telegraphT > 0 && p.swingT <= 0) {
     const tk = smoothstep(0, 0.22, p.telegraphT), shot = p.telegraphShot || "drive";
     if (shot === "lob") { spineRx = lerp(spineRx, 0.36, tk); domRx = lerp(domRx, 0.48, tk); domRz = lerp(domRz, 0.82, tk); rackRx = lerp(rackRx, -0.52, tk); }
     else if (shot === "slice" || shot === "drop") { spineRy = lerp(spineRy, -0.28 * hs, tk); domRx = lerp(domRx, -0.95, tk); domRz = lerp(domRz, 0.92, tk); rackRx = lerp(rackRx, -1.65, tk); }
-    else { spineRy = lerp(spineRy, -0.45 * hs, tk); domRx = lerp(domRx, 0.32, tk); domRy = lerp(domRy, -0.58, tk); domRz = lerp(domRz, 1.15, tk); }
+    else { spineRy = lerp(spineRy, -0.45 * hs, tk); domRx = lerp(domRx, 0.32, tk); domRy = lerp(domRy, -0.58, tk); domRz = lerp(domRz, 1.15, tk); rackRz = lerp(rackRz, -1.1, tk); }
   }
   if (p.swingT > 0) {
     const rawU = 1 - p.swingT / (p.swingDur || 0.36);
@@ -104,10 +105,10 @@ export function poseCharacterRig(C: CharacterRig, p: PlayerState, ball: BallStat
     const s3 = (a: number, b: number, c: number) => lerp(lerp(a, b, k1), c, k2);
     if (st === "fh") {
       spineRy = s3(-0.42, 0.12, 0.52) * hs; pelvRy = spineRy * 0.65;
-      domRx = s3(0.28, -0.65, -1.02); domRy = s3(-0.62, -0.16, 0.38); domRz = s3(1.22, 0.92, 0.48); domFRx = s3(-1.65, -0.42, -0.35); rackRx = s3(-0.70, -1.42, -1.78);
+      domRx = s3(0.28, -0.65, -1.02); domRy = s3(-0.62, -0.16, 0.38); domRz = s3(1.22, 0.92, 0.48); domFRx = s3(-0.95, -0.42, -1.25); rackRx = s3(-1.10, -1.20, -1.45); rackRz = s3(-1.35, -1.20, 0.75);
     } else if (st === "bh") {
       spineRy = s3(0.42, -0.08, -0.50) * hs; pelvRy = spineRy * 0.65;
-      domRx = s3(-0.18, -0.55, -0.88); domRy = s3(0.45, -0.35, -0.55); domRz = s3(-0.35, 0.25, 0.78); domFRx = s3(-1.18, -0.32, -0.28); rackRx = s3(-1.05, -1.35, -1.68); rackRz = lerp(0.4, -0.2, k2);
+      domRx = s3(-0.18, -0.55, -0.88); domRy = s3(0.45, -0.35, -0.55); domRz = s3(-0.35, 0.25, 0.78); domFRx = s3(-1.18, -0.32, -0.28); rackRx = s3(-1.05, -1.15, -1.45); rackRz = s3(1.35, 1.15, -0.70);
     } else if (st === "slice" || st === "drop") {
       const sf = st === "drop" ? 0.62 : 1.0;
       spineRx = lerp(0.08, 0.38 * sf, u); domRx = s3(-1.05 * sf, 0.18, 0.58 * sf); domRz = s3(0.90, 0.55, 0.28);
@@ -117,7 +118,7 @@ export function poseCharacterRig(C: CharacterRig, p: PlayerState, ball: BallStat
     } else if (st === "smash" || st === "serve") {
       rootY += Math.sin(clamp(rawU / 0.72, 0, 1) * Math.PI) * (st === "smash" ? 0.24 : 0.13);
       spineRx = s3(0.32, -0.14, 0.22); spineRy = s3(-0.42, 0.22, 0.52) * hs;
-      domRx = s3(0.55, -1.32, -0.70); domRz = s3(2.22, 0.28, -0.22); domFRx = s3(-1.85, -0.12, -0.35); rackRx = s3(-0.55, -1.55, -1.92);
+      domRx = s3(0.30, -2.55, -0.75); domRz = s3(2.05, 0.30, -0.10); domFRx = s3(-1.30, -0.10, -0.40); rackRx = s3(-1.35, -0.30, -0.25); rackRz = s3(-1.35, 0, 0.45);
     }
   }
   if (p.lungeT > 0) { const lk = Math.min(1, p.lungeT * 4); spineRx = lerp(spineRx, 0.40, lk); spineRz = lerp(spineRz, -0.32 * (p.lungeDir || 1), lk); rootY -= 0.12 * lk; }
@@ -150,8 +151,10 @@ export function poseCharacterRig(C: CharacterRig, p: PlayerState, ball: BallStat
   C.lArmL.rotation.set(right ? offFRx : domFRx, 0, 0);
   C.uArmR.rotation.set(right ? domRx : offRx, right ? -domRy : 0.14, right ? -domRz : offRz);
   C.lArmR.rotation.set(right ? domFRx : offFRx, 0, 0);
-  C.racketSocketR.rotation.set(right ? rackRx : 0, 0, right ? -rackRz : 0);
-  C.racketSocketL.rotation.set(right ? 0 : rackRx, 0, right ? 0 : rackRz);
+  // The racket model points along +Y while the forearm hangs along -Y, so half a turn lines the two up. The wrist takes part of the angle.
+  C.racketSocketR.rotation.set(right ? Math.PI + rackRx : 0, 0, right ? -rackRz : 0);
+  C.racketSocketL.rotation.set(right ? 0 : Math.PI + rackRx, 0, right ? 0 : rackRz);
+  if (C.gripHand) C.gripHand.rotation.set(rackRx * 0.45, 0, 0);
   C.uLegL.rotation.set(uLegLRx, 0, -uLegLRz); C.lLegL.rotation.set(lLegLRx, 0, 0);
   C.uLegR.rotation.set(uLegRRx, 0, -uLegRRz); C.lLegR.rotation.set(lLegRRx, 0, 0);
   C.tailL.rotation.set(0.35 + p.tailAng, -0.25, -0.2); C.tailR.rotation.set(0.35 + p.tailAng * 0.85, 0.25, 0.2);

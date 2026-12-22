@@ -65,6 +65,12 @@ On the server: `lagoon-deploy status` shows what each branch is running, and `jo
 
 Hero 3D assets live in `public/models/` (`.glb`) and are reproducibly built via Blender 5.3 Python scripts under `tools/blender/`.
 
+The scenery (`public/models/env/`: islands, village, plants, dolphins, balloons, spectators and the sea-floor map) comes from one script. Name the parts to rebuild, or leave them out to rebuild everything:
+
+```bash
+blender --background --python-exit-code 1 --python tools/blender/build_environment.py -- crowd flora islands
+```
+
 ---
 
 Lagoon Open is a fan-made game and is not affiliated with or endorsed by Nintendo. "Wii" is a trademark of Nintendo.

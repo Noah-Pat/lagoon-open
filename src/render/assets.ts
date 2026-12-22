@@ -8,7 +8,7 @@ export type ModelKey =
   | "racket_classic" | "racket_coral" | "racket_carbon" | "racket_gold" | "racket_flame"
   | "umpire_chair" | "bench_umbrella" | "palm_tree" | "scoreboard_led" | "pier_lantern"
   | "floodlight_tower" | "sailboat" | "lighthouse" | "ball_basket" | "lagoon_trophy"
-  | "coral_cove_arch" | "emerald_pavilion";
+  | "coral_cove_arch" | "emerald_pavilion" | "islands" | "flora" | "crowd";
 
 interface ModelCatalog {
   player: THREE.Group;
@@ -20,6 +20,7 @@ interface ModelCatalog {
     ball_basket?: THREE.Group; lagoon_trophy?: THREE.Group;
   };
   venues: { coral_cove_arch?: THREE.Group; emerald_pavilion?: THREE.Group };
+  env: { islands: THREE.Group; flora: THREE.Group; crowd: THREE.Group };
 }
 
 const MODEL_SPECS: Array<[ModelKey, string, boolean]> = [
@@ -35,6 +36,9 @@ const MODEL_SPECS: Array<[ModelKey, string, boolean]> = [
   ["floodlight_tower", "./models/props/floodlight_tower.glb", true],
   ["sailboat", "./models/props/sailboat.glb", true],
   ["lighthouse", "./models/props/lighthouse.glb", true],
+  ["islands", "./models/env/islands.glb", true],
+  ["flora", "./models/env/flora.glb", true],
+  ["crowd", "./models/env/crowd.glb", true],
   ["racket_carbon", "./models/rackets/racket_carbon.glb", false],
   ["racket_gold", "./models/rackets/racket_gold.glb", false],
   ["racket_flame", "./models/rackets/racket_flame.glb", false],
@@ -116,6 +120,7 @@ export class AssetManager {
         ball_basket: g("ball_basket"), lagoon_trophy: g("lagoon_trophy"),
       },
       venues: { coral_cove_arch: g("coral_cove_arch"), emerald_pavilion: g("emerald_pavilion") },
+      env: { islands: g("islands")!, flora: g("flora")!, crowd: g("crowd")! },
     };
   }
 

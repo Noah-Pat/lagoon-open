@@ -3,7 +3,10 @@ import { CITY_Y, L, lerp, NET, TAU } from "../core/constants";
 import type { GameState, RGB, SkyPreset } from "../core/types";
 import { pointLabel } from "../game/rules";
 import { buildPrim, MeshBuilder, WHITE } from "./geometry";
+import type { AssetManager } from "./assets";
+import { buildFans, type FanLod, FORMAL_SHIRTS, type Seat } from "./crowd";
 import { freezeStaticMatrices } from "./meshOptimize";
+import { floraGeo, mkFoliageMaterial, type Placement, scatter } from "./scenery";
 import { canvasTex, CITY_BOUNDS, CLASSIC_BOUNDS, ihash, mkCrestTex, mkGlassTex, mkPaverTex, mkWindowTex, type TextureBundle } from "./textures";
 
 const vcMat = (rough = 0.75, extra: THREE.MeshStandardMaterialParameters = {}) =>
@@ -11,13 +14,13 @@ const vcMat = (rough = 0.75, extra: THREE.MeshStandardMaterialParameters = {}) =
 
 function addMesh(
   grp: THREE.Group, geo: THREE.BufferGeometry, mat: THREE.Material,
-  opts: { cast?: boolean; recv?: boolean; gtao?: THREE.Object3D[]; mirror?: THREE.Object3D[] } = {}
+  opts: { cast?: boolean; recv?: boolean; mirror?: THREE.Object3D[] } = {}
 ): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   if (opts.cast) m.castShadow = true;
   if (opts.recv) m.receiveShadow = true;
   freezeStaticMatrices(m); grp.add(m);
-  opts.gtao?.push(m); opts.mirror?.push(m);
+  opts.mirror?.push(m);
   return m;
 }
 
@@ -59,106 +62,18 @@ function addBeam(b: MeshBuilder, ax: number, ay: number, az: number, bx: number,
   }
 }
 
-let sharedInstGeos: Record<"unitBox" | "lowSphere" | "hatCyl" | "trunkCyl" | "coneCyl", THREE.BufferGeometry> | null = null;
-const getInstGeos = () => (sharedInstGeos ??= {
-  unitBox: buildPrim((b) => b.addBox(0, 0, 0, 0.5, 0.5, 0.5, WHITE)),
-  lowSphere: buildPrim((b) => b.addSphere(0, 0, 0, 1, 1, 1, 6, 4, WHITE)),
-  hatCyl: buildPrim((b) => b.addCyl(0, 0, 0, 0.15, 0.1, 0, 0.07, 7, WHITE)),
-  trunkCyl: buildPrim((b) => b.addCyl(0, 0, 0, 0.32, 0.22, 0, 5.5, 6, WHITE, false)),
-  coneCyl: buildPrim((b) => b.addCyl(0, 0, 0, 1, 0.05, 0, 1, 5, WHITE, false)),
-});
-
-class InstanceBatch {
-  public data: number[] = [];
-  public count = 0;
-  public push(px: number, py: number, pz: number, sx: number, sy: number, sz: number, col: RGB): void {
-    this.data.push(px, py, pz, sx, sy, sz, col[0], col[1], col[2]);
-    this.count++;
-  }
-  public build(geo: THREE.BufferGeometry, roughness: number, receiveShadow: boolean, castShadow = false): THREE.InstancedMesh {
-    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness, metalness: 0 }), Math.max(1, this.count));
-    im.count = this.count; im.castShadow = castShadow; im.receiveShadow = receiveShadow;
-    const ma = im.instanceMatrix.array as Float32Array, ca = new Float32Array(Math.max(1, this.count) * 3), d = this.data;
-    for (let i = 0; i < this.count; i++) {
-      const o = i * 9, m = i * 16, c = i * 3;
-      ma[m] = d[o + 3]; ma[m + 5] = d[o + 4]; ma[m + 10] = d[o + 5]; ma[m + 15] = 1;
-      ma[m + 12] = d[o]; ma[m + 13] = d[o + 1]; ma[m + 14] = d[o + 2];
-      ca[c] = d[o + 6]; ca[c + 1] = d[o + 7]; ca[c + 2] = d[o + 8];
+/** Foliage of one venue, collected by species and planted as instanced meshes. */
+class Garden {
+  private beds = new Map<string, Placement[]>();
+  private n = 0;
+  public plant(kind: string, x: number, y: number, z: number, s: number): void { const l = this.beds.get(kind) ?? []; l.push([x, y, z, s, ihash(++this.n, 131)]); this.beds.set(kind, l); }
+  public grow(grp: THREE.Group, assets: AssetManager, textures: TextureBundle): void {
+    const mat = mkFoliageMaterial(textures);
+    for (const [kind, spots] of this.beds) {
+      const im = scatter(floraGeo(assets, kind.split(":")[0]), mat, spots, 0.16, kind.startsWith("Hedge") ? 0 : 0.12, kind.startsWith("Hedge") ? 0 : undefined);
+      im.receiveShadow = true; im.castShadow = !kind.startsWith("Tree"); grp.add(im);
     }
-    im.instanceMatrix.needsUpdate = true;
-    im.instanceColor = new THREE.InstancedBufferAttribute(ca, 3); im.instanceColor.needsUpdate = true;
-    im.computeBoundingSphere(); freezeStaticMatrices(im);
-    return im;
   }
-}
-
-const FAN_SHIRTS: RGB[] = [
-  [0.92, 0.92, 0.88], [0.18, 0.28, 0.52], [0.72, 0.18, 0.16], [0.95, 0.78, 0.28], [0.26, 0.52, 0.38],
-  [0.52, 0.54, 0.6], [0.86, 0.52, 0.64], [0.12, 0.12, 0.14], [0.58, 0.74, 0.9], [0.95, 0.95, 0.95], [0.44, 0.24, 0.5],
-];
-const FAN_SKINS: RGB[] = [[0.76, 0.50, 0.32], [0.55, 0.30, 0.16], [0.88, 0.64, 0.46], [0.36, 0.18, 0.09], [0.68, 0.42, 0.24]];
-const FAN_HATS: RGB[] = [[0.95, 0.94, 0.88], [0.86, 0.74, 0.48], [0.14, 0.2, 0.36]];
-const TREE_BARK: RGB = [0.24, 0.17, 0.11];
-
-function pushFan(bodies: InstanceBatch, heads: InstanceBatch, hats: InstanceBatch, x: number, y: number, z: number, facesX: boolean, i: number, shirts = FAN_SHIRTS): void {
-  const sh = shirts[Math.floor(ihash(i, 3) * shirts.length)], sk = FAN_SKINS[Math.floor(ihash(i, 5) * FAN_SKINS.length)], lean = (ihash(i, 9) - 0.5) * 0.06;
-  bodies.push(x, y + 0.27, z, facesX ? 0.22 : 0.34, 0.48, facesX ? 0.34 : 0.22, sh);
-  heads.push(x + (facesX ? lean : 0), y + 0.64, z + (facesX ? 0 : lean), 0.1, 0.115, 0.1, sk);
-  if (ihash(i, 11) < 0.22) hats.push(x, y + 0.72, z, 1, 1, 1, FAN_HATS[Math.floor(ihash(i, 13) * FAN_HATS.length)]);
-}
-
-function pushTree(trunks: InstanceBatch, crowns: InstanceBatch, x: number, z: number, s: number, i: number, leaf: RGB[], y0 = 0): void {
-  trunks.push(x, y0, z, s, s, s, TREE_BARK);
-  for (let k = 0, n = 3 + Math.floor(ihash(i, 2) * 2); k < n; k++) {
-    const a = ihash(i, k + 4) * TAU, rr = (0.6 + ihash(i, k + 9)) * s;
-    crowns.push(x + Math.cos(a) * rr * 1.2, y0 + (6.2 + ihash(i, k + 21) * 2.4) * s, z + Math.sin(a) * rr * 1.2, 2.3 * s, 2.0 * s, 2.3 * s, leaf[Math.floor(ihash(i, k + 15) * leaf.length)]);
-  }
-}
-
-interface FigurePalette { shirt: RGB; sleeve?: RGB; legs: RGB; skin: RGB; shoes?: RGB; cap?: RGB; }
-
-function addFigure(b: MeshBuilder, x: number, y0: number, z: number, face: "+x" | "-x" | "+z" | "-z", pose: "stand" | "crouch" | "sit", c: FigurePalette): void {
-  const fx = face === "+x" ? 1 : face === "-x" ? -1 : 0, fz = face === "+z" ? 1 : face === "-z" ? -1 : 0;
-  const ax = fz !== 0 ? 1 : 0, az = fx !== 0 ? 1 : 0;
-  const P = (a: number, h: number, f: number): RGB => [x + ax * a + fx * f, y0 + h, z + az * a + fz * f];
-  const box = (a: number, h: number, f: number, ha: number, hh: number, hf: number, col: RGB) => {
-    const [px, py, pz] = P(a, h, f); b.addBox(px, py, pz, ax ? ha : hf, hh, az ? ha : hf, col);
-  };
-  const slv = c.sleeve || c.shirt;
-  if (pose === "stand") {
-    for (const s of [-1, 1]) { box(s * 0.09, 0.42, 0, 0.065, 0.42, 0.075, c.legs); box(s * 0.09, 0.04, 0.05, 0.06, 0.04, 0.12, c.shoes || [0.95, 0.95, 0.95]); }
-    box(0, 1.12, 0, 0.17, 0.28, 0.1, c.shirt);
-    for (const s of [-1, 1]) box(s * 0.215, 1.1, 0, 0.045, 0.27, 0.05, slv);
-  } else if (pose === "crouch") {
-    for (const s of [-1, 1]) { box(s * 0.1, 0.24, 0.05, 0.065, 0.24, 0.08, c.legs); box(s * 0.1, 0.45, 0.14, 0.065, 0.06, 0.13, c.legs); }
-    box(0, 0.78, 0.02, 0.17, 0.26, 0.11, c.shirt);
-    for (const s of [-1, 1]) box(s * 0.2, 0.6, 0.17, 0.045, 0.2, 0.05, slv);
-  } else {
-    for (const s of [-1, 1]) { box(s * 0.09, 0.06, 0.2, 0.065, 0.06, 0.2, c.legs); box(s * 0.09, -0.22, 0.38, 0.06, 0.24, 0.06, c.legs); }
-    box(0, 0.38, 0, 0.17, 0.26, 0.1, c.shirt);
-    for (const s of [-1, 1]) box(s * 0.215, 0.3, 0.1, 0.045, 0.2, 0.05, slv);
-  }
-  const [hx, hy, hz] = P(0, pose === "stand" ? 1.53 : pose === "crouch" ? 1.17 : 0.78, pose === "crouch" ? 0.05 : 0);
-  b.addSphere(hx, hy, hz, 0.1, 0.115, 0.1, 8, 6, c.skin);
-  if (c.cap) {
-    b.addCyl(hx, hy, hz, 0.105, 0.1, 0.02, 0.1, 8, c.cap);
-    if (pose !== "sit") box(0, pose === "stand" ? 1.6 : 1.24, pose === "stand" ? 0.1 : 0.15, 0.08, 0.012, 0.07, c.cap);
-  }
-}
-
-function addUmpireChair(b: MeshBuilder, ux: number, uz: number, frame: RGB, seat: RGB, canopy: RGB | null): void {
-  for (const dx of [-0.26, 0.26]) for (const dz of [-0.24, 0.24]) b.addCyl(ux + dx, 0, uz + dz, 0.03, 0.025, 0, 1.65, 8, frame);
-  b.addBox(ux, 1.66, uz, 0.30, 0.035, 0.28, seat);
-  b.addBox(ux - 0.26, 1.98, uz, 0.035, 0.32, 0.26, seat);
-  for (const y of [0.5, 0.95, 1.38]) b.addBox(ux, y, uz + 0.26, 0.28, 0.025, 0.05, frame);
-  for (const dz of [-0.22, 0.22]) b.addCyl(ux - 0.22, 0, uz + dz, 0.02, 0.02, 1.66, 2.55, 6, frame);
-  if (canopy) b.addBox(ux, 2.58, uz, 0.48, 0.03, 0.42, canopy);
-}
-
-function addBench(b: MeshBuilder, bx: number, bz: number, seat: RGB, leg: RGB): void {
-  b.addBox(bx, 0.45, bz, 0.22, 0.035, 0.95, seat);
-  b.addBox(bx + Math.sign(bx) * 0.18, 0.78, bz, 0.03, 0.12, 0.95, seat);
-  for (const dz of [-0.75, 0.75]) b.addBox(bx, 0.22, bz + dz, 0.18, 0.22, 0.04, leg);
 }
 
 function addBuilding(b: MeshBuilder, cx: number, cz: number, hw: number, hd: number, h: number, col: RGB, seed: number, y0 = 0): void {
@@ -172,25 +87,14 @@ function addBuilding(b: MeshBuilder, cx: number, cz: number, hw: number, hd: num
   addQuad(b, [cx - hw, y0 + h, cz - hd], [cx - hw, y0 + h, cz + hd], [cx + hw, y0 + h, cz + hd], [cx + hw, y0 + h, cz - hd], [0, 1, 0], [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55], [[0.002, 0.002], [0.002, 0.002], [0.002, 0.002], [0.002, 0.002]]);
 }
 
-function addPlanter(b: MeshBuilder, cones: InstanceBatch, bushes: InstanceBatch, spikes: InstanceBatch, cx: number, cz: number, hx: number, hz: number, seed: number): void {
-  b.addBox(cx, 0.36, cz, hx, 0.36, hz, [0.46, 0.46, 0.44]);
-  b.addBox(cx, 0.73, cz, hx - 0.06, 0.01, hz - 0.06, [0.16, 0.11, 0.07]);
-  const along = hx > hz, len = (along ? hx : hz) * 2 - 0.4, wide = (along ? hz : hx) * 2 - 0.3;
-  const grass: RGB[] = [[0.74, 0.7, 0.48], [0.62, 0.64, 0.4], [0.8, 0.76, 0.56]];
-  const green: RGB[] = [[0.24, 0.42, 0.18], [0.3, 0.48, 0.2]];
-  const lav: RGB[] = [[0.52, 0.42, 0.78], [0.6, 0.48, 0.84], [0.46, 0.36, 0.7]];
-  let i = seed * 997;
-  for (let t = 0; t < len; t += 0.42) for (let w = 0; w < wide; w += 0.42) {
-    i++;
-    const a = -len / 2 + t + (ihash(i, 1) - 0.5) * 0.2, c = -wide / 2 + w + 0.2 + (ihash(i, 2) - 0.5) * 0.15;
-    const px = cx + (along ? a : c), pz = cz + (along ? c : a), kind = ihash(i, 3);
-    if (kind < 0.42) {
-      cones.push(px, 0.72, pz, 0.24, 0.55 + ihash(i, 4) * 0.25, 0.24, green[Math.floor(ihash(i, 5) * 2)]);
-      for (let k = 0; k < 3; k++) { const an = ihash(i, k + 6) * TAU; cones.push(px + Math.cos(an) * 0.12, 1.22, pz + Math.sin(an) * 0.12, 0.05, 0.65 + ihash(i, k + 9) * 0.25, 0.05, grass[k]); }
-    } else if (kind < 0.85) {
-      bushes.push(px, 0.9, pz, 0.24, 0.17, 0.24, green[1]);
-      for (let k = 0; k < 4; k++) { const an = ihash(i, k + 12) * TAU, rr = 0.06 + ihash(i, k + 16) * 0.12; spikes.push(px + Math.cos(an) * rr, 1.12 + ihash(i, k + 20) * 0.1, pz + Math.sin(an) * rr, 0.05, 0.18, 0.05, lav[k % 3]); }
-    } else bushes.push(px, 0.88, pz, 0.28, 0.2, 0.28, green[0]);
+function addPlanter(b: MeshBuilder, garden: Garden, cx: number, cz: number, hx: number, hz: number, seed: number): void {
+  b.addBox(cx, 0.36, cz, hx, 0.36, hz, [0.62, 0.60, 0.56]); b.addBox(cx, 0.735, cz, hx + 0.04, 0.025, hz + 0.04, [0.72, 0.70, 0.66]);
+  b.addBox(cx, 0.765, cz, hx - 0.08, 0.008, hz - 0.08, [0.12, 0.08, 0.05]);
+  const along = hx > hz, len = (along ? hx : hz) * 2 - 0.5, wide = (along ? hz : hx) * 2 - 0.4;
+  for (let t = 0, i = seed * 997; t <= len; t += 0.36) for (let w = 0; w <= wide; w += 0.36, i++) {
+    const a = -len / 2 + t + (ihash(i, 1) - 0.5) * 0.22, c = -wide / 2 + w + (ihash(i, 2) - 0.5) * 0.2, drift = Math.sin(a * 0.9 + seed * 2) + (ihash(i, 3) - 0.5) * 1.3;
+    const kind = drift > 0.75 ? "Grass" : drift > -0.1 ? "Lavender" : drift > -0.75 ? "Bloom" : "Bush";
+    garden.plant(kind, cx + (along ? a : c), 0.74, cz + (along ? c : a), { Grass: 0.85, Lavender: 1, Bloom: 1.05, Bush: 0.62 }[kind] * (0.85 + 0.35 * ihash(i, 4)));
   }
 }
 
@@ -217,55 +121,49 @@ function mkVenueFloor(grp: THREE.Group, tex: ReturnType<TextureBundle["getCourt"
 }
 
 export interface ClassicVenueBuild {
-  group: THREE.Group; lampMat: THREE.MeshStandardMaterial; gtaoHidden: THREE.Object3D[]; mirrorHidden: THREE.Object3D[];
+  group: THREE.Group; lampMat: THREE.MeshStandardMaterial; mirrorHidden: THREE.Object3D[];
   applyPreset: (pr: SkyPreset) => void;
   updateBoards: (game: GameState, youLabel: string, oppLabel: string, speedMph: number, trainingScore?: number, trainingTime?: number) => void;
   tickClock: () => void;
 }
 
-export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
-  const grp = new THREE.Group(), gtaoHidden: THREE.Object3D[] = [], mirrorHidden: THREE.Object3D[] = [], ig = getInstGeos();
-  mkVenueFloor(grp, textures.getCourt("classic"), CLASSIC_BOUNDS, 0.55, mirrorHidden);
+export function buildClassicVenue(textures: TextureBundle, assets: AssetManager): ClassicVenueBuild {
+  const grp = new THREE.Group(), mirrorHidden: THREE.Object3D[] = [];
+  mkVenueFloor(grp, textures.getCourt("classic"), CLASSIC_BOUNDS, 0.4, mirrorHidden);
 
   const S = new MeshBuilder(), P = new MeshBuilder(), T = new MeshBuilder(), Lmp = new MeshBuilder();
-  const fanBodies = new InstanceBatch(), fanHeads = new InstanceBatch(), fanHats = new InstanceBatch();
-  const treeTrunks = new InstanceBatch(), treeCrowns = new InstanceBatch();
+  const garden = new Garden(), chairs: Seat[] = [], stands = new Map<string, { lod: FanLod; seats: Seat[] }>();
+  const sit = (stand: string, lod: FanLod, x: number, y: number, z: number, yaw: number, taken = true) => {
+    chairs.push({ x, y, z, yaw });
+    if (taken && ihash(chairs.length, 31) < 0.9) { const st = stands.get(stand) ?? { lod, seats: [] }; st.seats.push({ x, y, z, yaw }); stands.set(stand, st); }
+  };
+  const aisle = (z: number) => [-0.4, NET - 0.7, 22.8].some((a) => Math.abs(z - a) < 0.62);
   const wallG: RGB = [0.035, 0.15, 0.08], wallTop: RGB = [0.05, 0.2, 0.11], seatG: RGB = [0.07, 0.27, 0.15];
   const conc: RGB = [0.42, 0.44, 0.40], conc2: RGB = [0.38, 0.4, 0.37], trim: RGB = [0.92, 0.9, 0.84];
-  const purple: RGB = [0.36, 0.18, 0.44], dark: RGB = [0.03, 0.09, 0.05], steel: RGB = [0.82, 0.84, 0.86], roofUnder: RGB = [0.1, 0.13, 0.12];
+  const purple: RGB = [0.36, 0.18, 0.44], dark: RGB = [0.03, 0.09, 0.05], steel: RGB = [0.82, 0.84, 0.86], roofUnder: RGB = [0.60, 0.64, 0.62];
   const ROOF_Y = 14.6, LZ0 = -5.4, LZ1 = 29.2, LZC = (LZ0 + LZ1) / 2, LZH = (LZ1 - LZ0) / 2;
 
   addQuad(S, [-320, -0.01, -320], [-320, -0.01, 340], [320, -0.01, 340], [320, -0.01, -320], [0, 1, 0], [0.07, 0.17, 0.05]);
 
   for (const sx of [-1, 1]) {
-    S.addBox(sx * 9.99, 0.37, NET, 0.05, 0.37, L / 2 + 6.6, wallG);
-    S.addBox(sx * 9.99, 0.76, NET, 0.07, 0.025, L / 2 + 6.6, wallTop);
-    S.addBox(sx * 9.95, 0.6, NET, 0.005, 0.03, L / 2 + 6.6, purple);
+    S.addBox(sx * 9.76, 0.37, NET, 0.05, 0.37, L / 2 + 6.6, wallG);
+    S.addBox(sx * 9.76, 0.76, NET, 0.07, 0.025, L / 2 + 6.6, wallTop);
+    S.addBox(sx * 9.705, 0.6, NET, 0.005, 0.03, L / 2 + 6.6, purple);
   }
   for (const [ez, dir] of [[-6.62, -1], [L + 6.62, 1]] as Array<[number, number]>) {
     S.addBox(0, 1.1, ez + dir * 0.05, 10.05, 1.1, 0.05, wallG);
     S.addBox(0, 2.22, ez + dir * 0.05, 10.1, 0.03, 0.08, wallTop);
-    for (let i = 0; i < 40; i++) for (let j = 0; j < 5; j++) {
-      const k = i * 7 + j;
-      if (Math.abs(-9.75 + i * 0.5) < 6.2 || ihash(k, ez > 0 ? 3 : 4) < 0.35) continue;
-      const sh = 0.6 + ihash(k, 8) * 0.6;
-      S.addBox(-9.75 + i * 0.5 + (ihash(k, 9) - 0.5) * 0.2, 0.25 + j * 0.42 + ihash(k, 10) * 0.15, ez - dir * 0.012, 0.28, 0.22, 0.012, [0.05 * sh, 0.2 * sh, 0.06 * sh]);
-    }
+    for (let x = -9.2; x <= 9.21; x += 0.92) if (Math.abs(x) > 5.6) for (const [y, k] of [[0, 1.05], [0.95, 1.0]]) garden.plant("Hedge", x, y, ez - dir * 0.10, k);
   }
 
-  let fan = 0;
   for (const sx of [-1, 1]) {
     for (let r = 0; r < 6; r++) {
       const x = 10.35 + r * 0.6, y = 0.46 + r * 0.48;
       S.addBox(sx * x, (y - 0.04) / 2, LZC, 0.3, (y - 0.04) / 2, LZH, r & 1 ? conc : conc2);
-      S.addBox(sx * x, y - 0.02, LZC, 0.22, 0.025, LZH, seatG);
       for (const ez of [LZ0 - 0.05, LZ1 + 0.05]) S.addBox(sx * x, (y + 0.4) / 2, ez, 0.3, (y + 0.4) / 2, 0.05, wallG);
-      for (let z = LZ0 + 0.35; z < LZ1 - 0.3; z += r < 3 ? 0.66 : 0.62) {
-        if (r < 3 && z > 3.4 && z < 18.7 && Math.abs((z - 3.8) / 1.32 - Math.round((z - 3.8) / 1.32)) < 0.3) continue;
-        if (Math.abs(z - NET) < 0.5 && r < 2) continue;
-        if (ihash(fan, 31) < 0.86) pushFan(fanBodies, fanHeads, fanHats, sx * x, y, z, true, fan);
-        fan++;
-      }
+      // The three front rows around the net belong to CourtLife, which seats its own detailed spectators there.
+      for (let z = 3.72 - 13 * 0.68; z < LZ1 - 0.3; z += 0.68) if (!aisle(z)) sit(`low${sx}`, "Lo", sx * (x - 0.02), y + 0.04, z, sx * -Math.PI / 2, r > 2 || z < 3.4 || z > 19);
+      for (const a of [-0.4, NET - 0.7, 22.8]) { S.addBox(sx * x, y - 0.02, a, 0.29, 0.02, 0.5, [0.66, 0.67, 0.62]); S.addBox(sx * (x - 0.28), y + 0.005, a, 0.02, 0.008, 0.5, [0.9, 0.82, 0.3]); }
     }
     S.addBox(sx * 13.82, 2.0, LZC, 0.08, 2.0, LZH + 0.1, wallG);
     S.addBox(sx * 15.3, 2.1, LZC, 0.12, 2.1, LZH, wallG);
@@ -273,11 +171,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
     for (let r = 0; r < 12; r++) {
       const x = 15.6 + r * 0.72, y = 4.2 + r * 0.52;
       S.addBox(sx * x, y / 2, LZC, 0.36, y / 2, LZH, r & 1 ? conc : conc2);
-      S.addBox(sx * (x - 0.05), y + 0.02, LZC, 0.24, 0.03, LZH, seatG);
-      for (let z = LZ0 + 0.4; z < LZ1 - 0.3; z += 0.62) {
-        if (ihash(fan, 31) < 0.86) pushFan(fanBodies, fanHeads, fanHats, sx * x, y, z, true, fan);
-        fan++;
-      }
+      for (let z = LZ0 + 0.4; z < LZ1 - 0.3; z += 0.66) if (!aisle(z)) sit(`up${sx}`, "Far", sx * x, y + 0.05, z, sx * -Math.PI / 2);
     }
     S.addBox(sx * 20.2, ROOF_Y + 0.2, LZC, 5.4, 0.2, LZH + 1.4, roofUnder);
     S.addBox(sx * 14.92, ROOF_Y + 0.1, LZC, 0.08, 0.5, LZH + 1.4, steel);
@@ -285,18 +179,15 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
     for (let z = LZ0; z <= LZ1 + 0.1; z += (LZ1 - LZ0) / 5) S.addBox(sx * 15.25, (4.2 + ROOF_Y) / 2, z, 0.09, (ROOF_Y - 4.2) / 2, 0.09, steel);
   }
 
-  const boxShirts: RGB[] = [[0.1, 0.12, 0.2], [0.16, 0.16, 0.18], [0.93, 0.92, 0.88], [0.32, 0.22, 0.18], [0.12, 0.2, 0.32]];
   for (const [z0, dir, rows] of [[L + 7.5, 1, 14], [-8.4, -1, 10]] as Array<[number, number, number]>) {
     const rise = dir > 0 ? 0.5 : 0.42;
     for (let r = 0; r < rows; r++) {
       const z = z0 + dir * r * 0.75, y = 1.9 + r * rise;
       S.addBox(0, y / 2, z, 24.6, y / 2, 0.38, r & 1 ? conc : conc2);
-      S.addBox(0, y + 0.02, z - dir * 0.05, 24.4, 0.03, 0.24, seatG);
-      for (let x = -24.0; x <= 24.01; x += 0.62) {
+      for (let x = -23.8; x <= 23.81; x += 0.68) {
         const inBox = dir > 0 && r < 4 && Math.abs(x) < 4.0;
-        if (Math.abs(x) < 0.4 && !inBox) continue;
-        if (inBox || ihash(fan, 31) < 0.86) pushFan(fanBodies, fanHeads, fanHats, x, y, z, false, fan, inBox ? boxShirts : FAN_SHIRTS);
-        fan++;
+        if (!inBox && [-14, 0, 14].some((a) => Math.abs(x - a) < 0.6)) continue;
+        sit(inBox ? "box" : `end${dir}${Math.sign(x)}`, inBox ? "Lo" : "Far", x, y + 0.05, z, dir > 0 ? Math.PI : 0);
       }
     }
     const zb = z0 + dir * rows * 0.75, yt = 1.9 + rows * rise, zm = (z0 + zb) / 2, zhd = Math.abs(zb - z0) / 2;
@@ -325,62 +216,47 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   }
   for (const [x, yo] of [[-8, 1.95], [0, 2.6], [8, 1.95]]) addBeam(T, x, ROOF_Y + 1.0 + yo, TZ[0], x, ROOF_Y + 1.0 + yo, TZ[TZ.length - 1], 0.07, steel);
 
-  const official: FigurePalette = { shirt: [0.12, 0.16, 0.3], sleeve: [0.12, 0.16, 0.3], legs: [0.82, 0.8, 0.72], skin: [0.88, 0.66, 0.5], shoes: [0.15, 0.1, 0.08] };
-  const kid: FigurePalette = { shirt: [0.1, 0.16, 0.36], legs: [0.1, 0.16, 0.36], skin: [0.76, 0.5, 0.32], cap: [0.1, 0.16, 0.36] };
-  const kid2: FigurePalette = { ...kid, skin: [0.55, 0.32, 0.18] };
-
-  addUmpireChair(P, -7.35, NET, [0.06, 0.2, 0.12], seatG, [0.06, 0.22, 0.12]);
-  addFigure(P, -7.35, 1.69, NET, "+x", "sit", { ...official, cap: [0.94, 0.94, 0.9] });
-  for (const bz of [NET - 2.6, NET + 2.4]) {
-    addBench(P, 7.55, bz, seatG, dark);
-    P.addBox(7.55, 0.5, bz + 0.3, 0.2, 0.02, 0.18, purple);
-    P.addBox(7.55, 0.5, bz - 0.4, 0.2, 0.02, 0.18, trim);
-    P.addCyl(7.3, 0, bz - 0.2, 0.18, 0.18, 0, 0.55, 10, [0.08, 0.28, 0.16]);
-    P.addBox(8.3, 0.2, bz + 0.2, 0.22, 0.2, 0.5, bz > NET ? [0.9, 0.9, 0.88] : [0.12, 0.12, 0.14]);
-  }
+  const judges: Seat[] = [];
   for (const [lx, lz, f] of [[-7.0, -4.2, "+x"], [7.0, -4.2, "-x"], [-7.0, L + 4.2, "+x"], [7.0, L + 4.2, "-x"]] as Array<[number, number, "+x" | "-x"]>) {
     P.addBox(lx, 0.45, lz, 0.22, 0.03, 0.22, seatG);
     P.addBox(lx, 0.22, lz, 0.18, 0.22, 0.18, dark);
     P.addBox(lx - (f === "+x" ? 0.2 : -0.2), 0.75, lz, 0.03, 0.3, 0.22, seatG);
-    addFigure(P, lx, 0.48, lz, f, "sit", { ...official, shirt: [0.9, 0.88, 0.8], sleeve: [0.9, 0.88, 0.8], legs: [0.12, 0.16, 0.3] });
+    judges.push({ x: lx, y: 0.48, z: lz, yaw: f === "+x" ? Math.PI / 2 : -Math.PI / 2 });
   }
-  addFigure(P, -6.75, 0, NET + 0.7, "+x", "crouch", kid);
-  addFigure(P, 6.75, 0, NET - 0.7, "-x", "crouch", kid2);
-  for (const [bx, bz, f] of [[-3.4, -5.9, "+z"], [3.4, -5.9, "+z"], [-3.4, L + 5.9, "-z"], [3.4, L + 5.9, "-z"]] as Array<[number, number, "+z" | "-z"]>) {
-    addFigure(P, bx, 0, bz, f, "stand", bx > 0 ? kid2 : kid);
+  for (const [fx, fz] of [[-9.1, -5.6], [9.1, -5.6], [-9.1, L + 5.6], [9.1, L + 5.6], [-9.3, NET - 6], [9.3, NET + 6]]) {
+    P.addBox(fx, 0.22, fz, 0.38, 0.22, 0.55, wallG); P.addBox(fx, 0.45, fz, 0.41, 0.02, 0.58, trim);
+    for (let k = 0; k < 12; k++) garden.plant(k % 4 ? "Bloom" : "Bush", fx + ((k % 3) - 1) * 0.24, 0.42, fz + (Math.floor(k / 3) - 1.5) * 0.27, k % 4 ? 0.95 : 0.5);
   }
-  const flowers: RGB[] = [[0.62, 0.36, 0.78], [0.95, 0.95, 0.96], [0.78, 0.3, 0.6], [0.5, 0.5, 0.9]];
-  for (const [fx, fz] of [[-9.3, -6.15], [9.3, -6.15], [-9.3, L + 6.15], [9.3, L + 6.15], [-9.55, NET - 4], [9.55, NET + 4]]) {
-    P.addBox(fx, 0.25, fz, 0.42, 0.25, 0.3, wallG);
-    for (let k = 0; k < 9; k++) P.addSphere(fx + (ihash(k, Math.round(fx * 7)) - 0.5) * 0.7, 0.55 + ihash(k, 3) * 0.12, fz + (ihash(k, Math.round(fz * 3)) - 0.5) * 0.45, 0.12, 0.1, 0.12, 6, 4, flowers[Math.floor(ihash(k, Math.round(fx + fz)) * 4)]);
-  }
-  for (const bx of [-12.6, 12.6]) S.addBox(bx, 3.3, L + 7.16, 1.9, 0.75, 0.05, dark);
+  for (const bx of [-11.8, 11.8]) S.addBox(bx, 3.3, L + 7.16, 1.9, 0.75, 0.05, dark);
   S.addBox(2.9, 2.85, L + 6.72, 0.62, 0.62, 0.06, dark);
 
-  const leaf: RGB[] = [[0.08, 0.2, 0.06], [0.1, 0.24, 0.07], [0.06, 0.16, 0.05]];
-  for (let i = 0; i < 46; i++) {
-    const a = (i / 46) * TAU + ihash(i, 1) * 0.1, r = 56 + ihash(i, 2) * 26;
-    pushTree(treeTrunks, treeCrowns, Math.sin(a) * r * 0.85, NET + Math.cos(a) * r, 2.2 + ihash(i, 3) * 0.9, i, leaf);
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * TAU + ihash(i, 1) * 0.1, r = 52 + ihash(i, 2) * 30;
+    garden.plant(i % 2 ? "Tree_A" : "Tree_B", Math.sin(a) * r * 0.85, i % 2 ? -7 : -2, NET + Math.cos(a) * (i % 2 ? r : r + 9), 2.0 + ihash(i, 3) * 0.9);
   }
   for (const sx of [-1, 1]) for (let z = -3.5; z <= 27.5; z += 3.1) Lmp.addBox(sx * 14.95, ROOF_Y - 0.55, z, 0.07, 0.12, 0.4, WHITE);
   for (const tz of TZ) for (let x = -12; x <= 12.1; x += 4) Lmp.addBox(x, ROOF_Y + 0.36, tz, 0.15, 0.07, 0.15, WHITE);
 
   addMesh(grp, S.build(), vcMat(0.86), { recv: true });
   addMesh(grp, P.build(), vcMat(0.7), { cast: true, recv: true });
-  addMesh(grp, T.build(), vcMat(0.45, { metalness: 0.3 }), { cast: true, gtao: gtaoHidden });
-  const ims = [
-    fanBodies.build(ig.unitBox, 0.86, true), fanHeads.build(ig.lowSphere, 0.72, true),
-    fanHats.build(ig.hatCyl, 0.8, false), treeTrunks.build(ig.trunkCyl, 0.92, false), treeCrowns.build(ig.lowSphere, 0.9, false),
-  ];
-  grp.add(...ims); gtaoHidden.push(...ims);
+  addMesh(grp, T.build(), vcMat(0.45, { metalness: 0.3 }), { cast: true });
+  garden.grow(grp, assets, textures);
+  // Tip-up stadium chairs, coloured in soft random blocks.
+  const chairGeo = buildPrim((b) => { b.addBox(0, -0.035, 0.02, 0.215, 0.022, 0.19, WHITE); b.addBox(0, 0.20, -0.20, 0.215, 0.20, 0.022, WHITE); });
+  const chairIm = new THREE.InstancedMesh(chairGeo, vcMat(0.55), chairs.length), o = new THREE.Object3D(), tone = new THREE.Color();
+  chairs.forEach((c, i) => { const k = 0.8 + ihash(i, 77) * 0.45; o.position.set(c.x, c.y, c.z); o.rotation.y = c.yaw; o.updateMatrix(); chairIm.setMatrixAt(i, o.matrix); chairIm.setColorAt(i, tone.setRGB(seatG[0] * k, seatG[1] * k, seatG[2] * k)); });
+  chairIm.receiveShadow = true; chairIm.computeBoundingSphere(); freezeStaticMatrices(chairIm); grp.add(chairIm);
+  let salt = 4000;
+  for (const [name, st] of stands) grp.add(...buildFans(assets, st.seats, st.lod, (salt += 3000), name === "box" ? { shirts: FORMAL_SHIRTS } : {}));
+  grp.add(...buildFans(assets, judges, "Hi", 900, { shirts: [[0.88, 0.86, 0.78]], shadows: true }));
   const lampMat = mkLampMat();
-  addMesh(grp, Lmp.build(), lampMat, { gtao: gtaoHidden });
+  addMesh(grp, Lmp.build(), lampMat);
 
   const scoreboard = mkCanvasBoard(1024, 368, textures.aniso);
   addPlane(10.0, 3.6, scoreboard.mat, grp, 0, 12.3, L + 17.68, Math.PI);
-  addPlane(3.6, 1.3, scoreboard.mat, grp, 12.6, 3.3, L + 7.08, Math.PI);
+  addPlane(3.6, 1.3, scoreboard.mat, grp, 11.8, 3.3, L + 7.08, Math.PI);
   const speedBoard = mkCanvasBoard(512, 192, textures.aniso);
-  addPlane(3.4, 1.27, speedBoard.mat, grp, -12.6, 3.3, L + 7.08, Math.PI);
+  addPlane(3.4, 1.27, speedBoard.mat, grp, -11.8, 3.3, L + 7.08, Math.PI);
 
   const crestTex = mkCrestTex(textures.aniso);
   const crestMat = new THREE.MeshStandardMaterial({ map: crestTex, emissiveMap: crestTex, emissive: 0xffffff, emissiveIntensity: 0.06, transparent: true, roughness: 0.8 });
@@ -456,7 +332,7 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
   }
 
   return {
-    group: grp, lampMat, gtaoHidden, mirrorHidden, updateBoards,
+    group: grp, lampMat, mirrorHidden, updateBoards,
     applyPreset(pr) {
       lampMat.emissiveIntensity = 0.6 + pr.lanternGlow + pr.floodGlow * 0.85;
       const bGlow = 0.3 + pr.lanternGlow * 0.18;
@@ -467,18 +343,17 @@ export function buildClassicVenue(textures: TextureBundle): ClassicVenueBuild {
 }
 
 export interface CityVenueBuild {
-  group: THREE.Group; lampMat: THREE.MeshStandardMaterial; gtaoHidden: THREE.Object3D[]; mirrorHidden: THREE.Object3D[];
+  group: THREE.Group; lampMat: THREE.MeshStandardMaterial; mirrorHidden: THREE.Object3D[];
   applyPreset: (pr: SkyPreset) => void;
 }
 
-export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
-  const grp = new THREE.Group(), gtaoHidden: THREE.Object3D[] = [], mirrorHidden: THREE.Object3D[] = [], ig = getInstGeos();
-  mkVenueFloor(grp, textures.getCourt("city"), CITY_BOUNDS, 0.5, mirrorHidden);
+export function buildCityVenue(textures: TextureBundle, assets: AssetManager): CityVenueBuild {
+  const grp = new THREE.Group(), mirrorHidden: THREE.Object3D[] = [];
+  mkVenueFloor(grp, textures.getCourt("city"), CITY_BOUNDS, 0.16, mirrorHidden);
 
   const S = new MeshBuilder(), P = new MeshBuilder(), B = new MeshBuilder(), GL = new MeshBuilder();
   const R = new MeshBuilder(), D = new MeshBuilder(), Lmp = new MeshBuilder();
-  const plantCones = new InstanceBatch(), plantBushes = new InstanceBatch(), plantSpikes = new InstanceBatch();
-  const treeTrunks = new InstanceBatch(), treeCrowns = new InstanceBatch();
+  const garden = new Garden();
   const metal: RGB = [0.2, 0.22, 0.24], teak: RGB = [0.55, 0.36, 0.2], stone: RGB = [0.74, 0.72, 0.67];
   const conc: RGB = [0.56, 0.55, 0.52], Y = CITY_Y, TX0 = -16.4, TX1 = 16.4, TZ0 = -17.4, TZ1 = L + 13.8, TZC = (TZ0 + TZ1) / 2, TZH = (TZ1 - TZ0) / 2;
 
@@ -504,12 +379,10 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
       S.addBox(sx * x, y - 0.015, BZC, 0.24, 0.022, BZH, teak);
     }
     for (const ez of [BZ0 - 0.05, BZ1 + 0.05]) S.addBox(sx * 10.95, 0.62, ez, 0.9, 0.62, 0.05, stone);
-    addPlanter(S, plantCones, plantBushes, plantSpikes, sx * 12.95, NET, 0.75, (L + 12) / 2, sx > 0 ? 1 : 2);
+    addPlanter(S, garden, sx * 12.95, NET, 0.75, (L + 12) / 2, sx > 0 ? 1 : 2);
   }
-  addPlanter(S, plantCones, plantBushes, plantSpikes, 0, L + 9.3, 12.2, 0.9, 3);
-  const leaf: RGB[] = [[0.2, 0.38, 0.12], [0.26, 0.46, 0.16], [0.18, 0.34, 0.1]];
-  let ti = 0;
-  for (const x of [-10.2, -5.0, 5.0, 10.2]) pushTree(treeTrunks, treeCrowns, x, L + 9.3, 0.6, ti++, leaf, 0.7);
+  addPlanter(S, garden, 0, L + 9.3, 12.2, 0.9, 3);
+  for (const [i, x] of [-10.2, -5.0, 5.0, 10.2].entries()) garden.plant(i & 1 ? "Tree_B" : "Tree_A", x, 0.7, L + 9.3, 0.56);
 
   for (const sx of [-1, 1]) for (const lz of [-1.5, 25.2]) {
     S.addCyl(sx * 14.3, 0, lz, 0.07, 0.06, 0, 5.7, 8, metal);
@@ -546,8 +419,6 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
     for (const s of [-1, 1]) { P.addBox(3.0, y, -7.4 + s * 0.19, 0.2, 0.012, 0.012, metal); P.addBox(3.0 + s * 0.19, y, -7.4, 0.012, 0.012, 0.2, metal); }
   }
   for (let k = 0; k < 14; k++) P.addSphere(3.0 + (ihash(k, 1) - 0.5) * 0.28, 0.48 + (k % 4) * 0.07, -7.4 + (ihash(k, 2) - 0.5) * 0.28, 0.034, 0.034, 0.034, 6, 4, [0.86, 0.95, 0.3]);
-  addUmpireChair(P, -7.35, NET, metal, teak, null);
-  for (const bz of [NET - 2.6, NET + 2.4]) addBench(P, 7.55, bz, teak, metal);
   P.addCyl(7.55, 0, NET + 4.4, 0.22, 0.24, 0, 0.9, 12, [0.24, 0.3, 0.26]);
 
   addQuad(S, [-600, Y, -600], [-600, Y, 62], [600, Y, 62], [600, Y, -600], [0, 1, 0], [0.24, 0.24, 0.23]);
@@ -559,10 +430,11 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   S.addBox(0, Y + 0.08, 52, 60, 0.08, 6, conc);
   for (let x = -58; x < 58; x += 6) S.addBox(x, Y + 0.03, TZ1 + 10, 1.5, 0.01, 0.08, [0.85, 0.66, 0.12]);
 
-  const sleaf: RGB[] = [[0.16, 0.34, 0.1], [0.22, 0.42, 0.14], [0.14, 0.3, 0.09]];
-  for (let z = TZ0 - 1.5; z <= TZ1 + 1.6; z += 7.4) pushTree(treeTrunks, treeCrowns, TX1 + 2.4, z, 1.35, ti++, sleaf, Y);
-  for (let x = -10; x <= TX1 + 2; x += 7.4) { pushTree(treeTrunks, treeCrowns, x, TZ1 + 2.4, 1.35, ti++, sleaf, Y); pushTree(treeTrunks, treeCrowns, x, TZ0 - 2.4, 1.35, ti++, sleaf, Y); }
-  for (let x = -55; x <= 55; x += 9) pushTree(treeTrunks, treeCrowns, x, 50, 1.3, ti++, sleaf, Y);
+  let ti = 0;
+  const street = (x: number, z: number) => garden.plant(ti++ & 1 ? "Tree_A" : "Tree_B", x, Y, z, 1.15 + ihash(ti, 6) * 0.3);
+  for (let z = TZ0 - 1.5; z <= TZ1 + 1.6; z += 7.4) street(TX1 + 2.4, z);
+  for (let x = -10; x <= TX1 + 2; x += 7.4) { street(x, TZ1 + 2.4); street(x, TZ0 - 2.4); }
+  for (let x = -55; x <= 55; x += 6.5) street(x, 50 + ihash(ti, 8) * 4);
 
   const carCols: RGB[] = [[0.7, 0.1, 0.08], [0.9, 0.9, 0.88], [0.08, 0.1, 0.14], [0.2, 0.32, 0.56], [0.6, 0.62, 0.64], [0.92, 0.72, 0.12]];
   const car = (cx: number, cz: number, alongX: boolean, i: number) => {
@@ -582,6 +454,11 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
     if (ihash(bi, 12) < glassK) addBuilding(GL, cx, cz, w / 2, d / 2, h, gCols[Math.floor(ihash(bi, 8) * 4)], bi, Y);
     else addBuilding(B, cx, cz, w / 2, d / 2, h, bCols[Math.floor(ihash(bi, 8) * 6)], bi, Y);
     if (ihash(bi, 9) < 0.15 && h < 50) { S.addCyl(cx, Y + h, cz, 1.1, 1.1, 1.4, 3.6, 8, [0.42, 0.3, 0.22]); S.addCyl(cx, Y + h, cz, 1.15, 0.05, 3.6, 4.6, 8, [0.3, 0.22, 0.16]); }
+    else if (Math.abs(cz) < 110) { // parapet, stair head and air handlers on roofs near enough to read
+      for (const [px, pz, hx, hz] of [[0, -d / 2, w / 2, 0.15], [0, d / 2, w / 2, 0.15], [-w / 2, 0, 0.15, d / 2], [w / 2, 0, 0.15, d / 2]]) S.addBox(cx + px, Y + h + 0.35, cz + pz, hx, 0.45, hz, [0.55, 0.53, 0.5]);
+      S.addBox(cx + (ihash(bi, 21) - 0.5) * w * 0.4, Y + h + 1.2, cz + (ihash(bi, 22) - 0.5) * d * 0.4, 1.5, 1.2, 1.3, [0.60, 0.57, 0.53]);
+      for (let k = 0; k < 3; k++) { const ax = cx + (ihash(bi, 23 + k) - 0.5) * w * 0.7, az = cz + (ihash(bi, 26 + k) - 0.5) * d * 0.7; S.addBox(ax, Y + h + 0.5, az, 0.8, 0.45, 0.6, [0.66, 0.68, 0.7]); S.addCyl(ax, Y + h, az, 0.42, 0.42, 0.95, 1.05, 10, [0.2, 0.21, 0.23]); }
+    }
     bi++;
   };
   for (let x = 30; x < 140; x += 16) for (let z = -60; z < 46; z += 16) bld(x + ihash(bi, 1) * 3, z + ihash(bi, 2) * 3, 10 + ihash(bi, 3) * 4, 10 + ihash(bi, 4) * 4, 12 + ihash(bi, 5) * (x < 60 ? 18 : 30), 0.2);
@@ -614,22 +491,18 @@ export function buildCityVenue(textures: TextureBundle): CityVenueBuild {
   const winTex = mkWindowTex(textures.aniso);
   const cityWinMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: winTex.map, emissiveMap: winTex.lit, emissive: 0xffffff, emissiveIntensity: 0.2, roughness: 0.72, metalness: 0.08 });
   const cityGlassMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: mkGlassTex(textures.aniso), emissiveMap: winTex.lit, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.08, metalness: 0.85 });
-  addMesh(grp, B.build(), cityWinMat, { recv: true, gtao: gtaoHidden });
-  addMesh(grp, GL.build(), cityGlassMat, { recv: true, gtao: gtaoHidden });
+  addMesh(grp, B.build(), cityWinMat, { recv: true });
+  addMesh(grp, GL.build(), cityGlassMat, { recv: true });
   addMesh(grp, S.build(), vcMat(0.8), { recv: true });
   addMesh(grp, P.build(), vcMat(0.6, { metalness: 0.2 }), { cast: true, recv: true });
-  const ims = [
-    plantCones.build(ig.coneCyl, 0.88, true), plantBushes.build(ig.lowSphere, 0.88, true),
-    plantSpikes.build(ig.unitBox, 0.85, false), treeTrunks.build(ig.trunkCyl, 0.92, false), treeCrowns.build(ig.lowSphere, 0.88, true),
-  ];
-  grp.add(...ims); gtaoHidden.push(...ims);
+  garden.grow(grp, assets, textures);
   addMesh(grp, D.build(), new THREE.MeshStandardMaterial({ map: mkPaverTex(textures.aniso), roughness: 0.82 }), { recv: true, mirror: mirrorHidden });
-  addMesh(grp, R.build(), new THREE.MeshPhysicalMaterial({ color: 0xd8eef2, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }), { gtao: gtaoHidden, mirror: mirrorHidden });
+  addMesh(grp, R.build(), new THREE.MeshPhysicalMaterial({ color: 0xd8eef2, transparent: true, opacity: 0.16, roughness: 0.05, metalness: 0, side: THREE.DoubleSide, depthWrite: false }), { mirror: mirrorHidden });
   const lampMat = mkLampMat();
-  addMesh(grp, Lmp.build(), lampMat, { gtao: gtaoHidden });
+  addMesh(grp, Lmp.build(), lampMat);
 
   return {
-    group: grp, lampMat, gtaoHidden, mirrorHidden,
+    group: grp, lampMat, mirrorHidden,
     applyPreset(pr) {
       lampMat.emissiveIntensity = 0.6 + pr.lanternGlow + pr.floodGlow * 0.85;
       cityWinMat.emissiveIntensity = 0.12 + pr.lanternGlow * 0.42;

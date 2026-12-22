@@ -3,6 +3,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
+import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { Water } from "three/addons/objects/Water.js";
 import { clamp, DEG, FLOODLIGHT_XZ, G, L, LANTERN_XZ, lerp, NET, PRESETS, QUALITY_TIERS, TOSS_VY, VENUES } from "../core/constants";
@@ -25,34 +26,63 @@ const RING_SWEET: RGB = [1.0, 0.90, 0.26], RING_DIVE: RGB = [1.0, 0.48, 0.22], R
 const RING_WHITE: RGB = [1.0, 1.0, 1.0], RING_TOSS: RGB = [1.0, 0.90, 0.28];
 
 const SKY_VS = `varying vec3 vDir;void main(){vec4 wp=modelMatrix*vec4(position,1.0);vDir=wp.xyz-cameraPosition;gl_Position=projectionMatrix*viewMatrix*wp;gl_Position.z=gl_Position.w;}`;
-const SKY_FS = `uniform vec3 uSunDir,uSunCol,uZenithCol,uHorizonCol,uOceanCol;uniform float uCloudCover,uTime,uDisc,uEnvMode,uStars;varying vec3 vDir;
+/** Baked once per sky preset: R sunlit shade, G cumulus density around 0.5, B high cirrus. X is azimuth, Y is elevation^0.6. */
+const CLOUD_FS = `uniform vec3 uSunDir;uniform float uCloudCover;varying vec2 vUv;
+float h1(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+vec2 h2(vec2 p){return vec2(h1(p),h1(p+vec2(57.3,113.7)));}
+float wn(vec2 p,float per){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);float a=mod(i.x,per),b=mod(i.x+1.0,per);return mix(mix(h1(vec2(a,i.y)),h1(vec2(b,i.y)),u.x),mix(h1(vec2(a,i.y+1.0)),h1(vec2(b,i.y+1.0)),u.x),u.y);}
+float puff(vec2 p,float per){vec2 i=floor(p),f=fract(p);float d=1.0;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(float(x),float(y)),c=i+o;c.x=mod(c.x,per);vec2 r=o+0.15+0.7*h2(c)-f;d=min(d,dot(r,r));}return 1.0-sqrt(d);}
+float field(vec2 P,float N,float base,float seed,out float hN){float W=6.2831853/N,x=P.x/W,best=-1.0;hN=0.0;
+for(int k=-1;k<=1;k++){float id=floor(x)+float(k),m=mod(id,N);vec2 r=h2(vec2(m,seed)),s=h2(vec2(m,seed+9.0));if(h1(vec2(m,seed+4.0))>0.30+uCloudCover*1.05)continue;
+float a=W*(0.34+0.34*r.y),b=a*(0.36+0.30*s.x);vec2 q=(P-vec2((id+0.3+0.4*r.x)*W,base+(s.y-0.5)*W*0.25))/vec2(a,b);float y=q.y;q.y*=y<0.0?6.0:1.0;q.x+=0.18*sin(y*2.5+r.x*6.0);float e=1.0-length(q);if(e>best){best=e;hN=y;}}
+float k=smoothstep(-0.12,0.35,hN)*0.8+0.2;vec2 g=P/W;return best*0.85-0.5*smoothstep(0.04,-0.4,best)+((puff(g*4.0+seed,N*4.0)-0.55)*0.62+(puff(g*9.0+seed,N*9.0)-0.55)*0.34+(puff(g*21.0,N*21.0)-0.55)*0.17+(puff(g*48.0,N*48.0)-0.55)*0.08)*k;}
+void main(){float az=(vUv.x-0.5)*6.2831853+6.2831853,el=asin(0.85*pow(vUv.y,1.0/0.6)),sEl=asin(clamp(normalize(uSunDir).y,0.0,1.0)),dAz=atan(uSunDir.x,uSunDir.z)-az;dAz=atan(sin(dAz),cos(dAz));
+vec2 P=vec2(az,el),Ls=normalize(vec2(dAz*0.55,max(sEl,0.25)+0.18-el*0.4));float dens=0.0,shade=0.6,hN,hx;
+for(int i=0;i<4;i++){float fi=float(i),N=i==0?23.0:i==1?15.0:i==2?10.0:6.0,base=i==0?0.028:i==1?0.085:i==2?0.19:0.40,W=6.2831853/N;
+float d=field(P,N,base,fi*17.0+3.0,hN);if(d<-0.06)continue;float t=clamp((d-field(P+Ls*W*0.035,N,base,fi*17.0+3.0,hx))*2.6+0.5,0.0,1.0)*0.55+clamp((d-field(P+Ls*W*0.12,N,base,fi*17.0+3.0,hx))*1.3+0.5,0.0,1.0)*0.45;
+t=clamp(t*mix(0.50,1.12,smoothstep(-0.05,0.75,hN)),0.0,1.0);shade=mix(shade,t,smoothstep(-0.02,0.05,d));dens=max(dens,clamp(d+0.5,0.0,1.0));}
+vec2 c=vec2(az*3.1831,el*13.0);float w=wn(c*0.7,14.0)*2.2,s=0.0,am=0.5,pr=20.0;vec2 q=vec2(c.x,c.y+w+c.x*0.0);for(int i=0;i<5;i++){s+=wn(q,pr)*am;q*=2.0;pr*=2.0;am*=0.5;}
+gl_FragColor=vec4(shade,dens,smoothstep(0.52,0.86,s)*(0.35+uCloudCover),1.0);}`;
+
+const SKY_FS = `uniform sampler2D uClouds;uniform vec3 uSunDir,uSunCol,uZenithCol,uHorizonCol,uOceanCol;uniform float uCloudCover,uTime,uDisc,uEnvMode,uStars;varying vec3 vDir;
 float hash21(vec2 p){vec3 p3=fract(vec3(p.xyx)*0.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
 float vnoise(vec2 p){vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);return mix(mix(hash21(i),hash21(i+vec2(1,0)),u.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),u.x),u.y);}
 float fbm(vec2 p){float a=0.5,s=0.0;for(int i=0;i<5;i++){s+=vnoise(p)*a;p=p*2.03+vec2(19.1,7.7);a*=0.5;}return s/0.97;}
 vec3 fogSky(vec3 dir,vec3 sun){float e=pow(max(dir.y,0.0),0.44),mu=max(dot(dir,sun),0.0);return mix(uHorizonCol,uZenithCol,e)+uSunCol*(0.75*(1.0+mu*mu))*pow(1.0-e,2.0)*0.05+uSunCol*pow(mu,8.0)*0.10;}
 void main(){vec3 dir=normalize(vDir),sun=normalize(uSunDir),col=fogSky(dir,sun);float up=dir.y,mu=max(dot(dir,sun),0.0),cover=clamp(uCloudCover,0.0,1.0);
 if(uStars>0.01&&up>0.05){float st=hash21(floor((dir.xz/max(up,0.12))*180.0));col+=vec3(0.88,0.94,1.0)*smoothstep(0.994,0.9995,st)*uStars*(0.65+0.35*sin(uTime*3.0+st*62.0))*smoothstep(0.05,0.35,up);}
-vec2 cuv=dir.xz/max(up,0.1)*0.42+vec2(uTime*0.010,uTime*0.004);float cf=smoothstep(0.62-cover*0.36,0.86-cover*0.16,fbm(cuv*1.55))*smoothstep(0.02,0.2,up);
-float shade=smoothstep(0.35,1.0,fbm(cuv*1.55+sun.xz*0.06));vec3 cc=mix(uZenithCol*0.35+uHorizonCol*0.25,uSunCol*0.9,0.25+0.75*pow(mu,2.2))*mix(1.15,0.72,shade);
-col=mix(col,mix(cc,uHorizonCol,clamp(1.0-up*1.6,0.0,1.0)*0.55),cf*0.92)+uSunCol*uDisc*(1.0-cf*0.85)*smoothstep(-0.02,0.03,sun.y)*(pow(mu,220.0)*0.65+smoothstep(0.99945,0.99985,mu)*9.0);
+vec3 cl=texture2D(uClouds,vec2(atan(dir.x,dir.z)/6.2831853+0.5+uTime*0.0005,pow(clamp(up/0.85,0.0,1.0),0.6))).rgb;
+float cirrus=cl.b*smoothstep(0.03,0.2,up)*(1.0-smoothstep(0.6,0.84,up)),cf=smoothstep(0.5,0.57,cl.g)*smoothstep(-0.01,0.02,up);
+vec3 lit=uSunCol*(0.52+0.55*pow(mu,3.0))+uZenithCol*0.35+uHorizonCol*0.22,dim=uZenithCol*0.50+uHorizonCol*0.40+uSunCol*0.05;
+col=mix(col,mix(dim,lit,0.75),cirrus*0.6);
+vec3 cc=(mix(dim,lit,cl.r)+uSunCol*pow(mu,10.0)*(1.0-smoothstep(0.52,0.66,cl.g))*0.9)*(1.0-0.62*max(uStars-0.35,0.0)/0.65);
+col=mix(col,mix(cc,uHorizonCol*0.9+uSunCol*0.06,exp(-max(up,0.0)*15.0)*0.6),cf);
+cf=max(cf,cirrus*0.5);col+=uSunCol*uDisc*(1.0-cf*0.9)*smoothstep(-0.02,0.03,sun.y)*(pow(mu,220.0)*0.65+smoothstep(0.99945,0.99985,mu)*9.0);
 if(uEnvMode>0.5&&dir.y<0.0)col=mix(col,uOceanCol+uHorizonCol*0.12,smoothstep(0.0,-0.12,dir.y));
 gl_FragColor=vec4(col,1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
 }`;
 
-const WATER_FS = `uniform sampler2D mirrorSampler,normalSampler;uniform float alpha,time,size,distortionScale,uBump;uniform vec3 sunColor,sunDirection,eye,waterColor,uShallow,uDeep,uAmbient;varying vec4 mirrorCoord,worldPosition;
+/** Sea floor lookup shared by both water shaders: `bed` is the body colour, `surf` the breaking foam on real coastlines. */
+const seaFloor = (pos: string, wave: string) => `
+vec2 shv=(${pos}-vec2(-150.0,-95.0))/300.0;vec2 shore=texture2D(uShore,shv).rg*uCoast*step(0.0,min(min(shv.x,shv.y),min(1.0-shv.x,1.0-shv.y)));
+float lagoon=max(shore.g,(1.0-smoothstep(-1.5,mix(16.0,58.0,uCoast),sd))*mix(1.0,0.92,uCoast)),depth=-1.5-(shore.r*4.8-3.2),sandy=smoothstep(1.15,0.0,depth)*uCoast;
+vec3 bed=mix(mix(uDeep,uShallow,smoothstep(0.0,0.85,lagoon)),vec3(0.52,0.66,0.52),sandy*0.72);bed*=1.0+(${wave})*0.35*lagoon;
+float lap=0.10*sin(time*0.9+(${pos}).x*0.21+(${pos}).y*0.17),surf=smoothstep(0.34,0.06,abs(depth-0.10+lap))*0.85+smoothstep(0.16,0.0,abs(depth-0.62-0.22*sin(time*0.55+(${pos}).x*0.12)))*0.5;surf*=uCoast*step(0.02,shore.r)*(0.55+0.45*smoothstep(-0.25,0.35,${wave}));`;
+
+const WATER_FS = `uniform sampler2D mirrorSampler,normalSampler;uniform float alpha,time,size,distortionScale,uBump;uniform vec3 sunColor,sunDirection,eye,waterColor,uShallow,uDeep,uAmbient;uniform sampler2D uShore;uniform float uCoast;varying vec4 mirrorCoord,worldPosition;
 vec3 getNoise(vec2 uv){return (texture2D(normalSampler,uv/9.0+vec2(time/28.0,time/48.0)).rgb+texture2D(normalSampler,uv/11.3-vec2(time/-32.0,time/52.0)).rgb+texture2D(normalSampler,uv/41.0+vec2(time/160.0,time/150.0)).rgb+texture2D(normalSampler,uv/2.7-vec2(time/19.0,time/-23.0)).rgb*0.5)/3.5*2.0-1.0;}
 float sdRect(vec2 p,vec2 c,vec2 h){vec2 q=abs(p-c)-h;return length(max(q,0.0))+min(max(q.x,q.y),0.0);}
 #include <common>\n#include <packing>\n#include <bsdfs>\n#include <fog_pars_fragment>\n#include <logdepthbuf_pars_fragment>\n#include <lights_pars_begin>\n#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>
 void main(){
 #include <logdepthbuf_fragment>
 vec3 nz=getNoise(worldPosition.xz),N=normalize(vec3(nz.x*uBump,nz.z,nz.y*uBump)),toEye=eye-worldPosition.xyz;float dist=length(toEye),sh=getShadowMask();vec3 V=toEye/dist,Ls=normalize(sunDirection);
-vec3 refl=texture2D(mirrorSampler,mirrorCoord.xy/mirrorCoord.w+N.xz*(0.001+1.0/dist)*distortionScale).rgb;float fres=0.02+0.98*pow(1.0-max(dot(N,V),0.0),5.0),sd=sdRect(worldPosition.xz,vec2(0.0,12.0),vec2(13.4,18.4));
-vec3 col=mix(mix(uDeep,uShallow,1.0-smoothstep(-1.5,16.0,sd))*(uAmbient+sunColor*clamp(dot(N,Ls)*0.65+0.35,0.0,1.0)*0.55*sh),refl,fres*0.92+0.04);
+vec3 refl=texture2D(mirrorSampler,mirrorCoord.xy/mirrorCoord.w+N.xz*(0.001+1.0/dist)*distortionScale).rgb;float fres=0.02+0.98*pow(1.0-clamp(dot(N,V)+0.07,0.0,1.0),5.0),sd=sdRect(worldPosition.xz,vec2(0.0,12.0),vec2(13.4,18.4));${seaFloor("worldPosition.xz", "nz.x+nz.y")}
+vec3 col=mix(bed*(uAmbient+sunColor*clamp(dot(N,Ls)*0.65+0.35,0.0,1.0)*0.55*sh),refl,fres*0.88+0.03);
 float nh=max(dot(N,normalize(Ls+V)),0.0),spark=step(0.6,fract(sin(dot(floor(worldPosition.xz*6.0),vec2(12.9898,78.233)))*43758.5453+time*0.5)),edge=abs(sd);
 col+=sunColor*(pow(nh,12.0)*0.06+pow(nh,320.0)*(1.2+spark*2.5))*sh;
-float foam=(1.0-smoothstep(0.1,1.7,edge))*smoothstep(0.3,0.9,sin(edge*5.5-time*2.1+worldPosition.x*0.17)*0.5+0.5)*(0.5+0.5*texture2D(normalSampler,worldPosition.xz*0.11+time*0.015).r);
+float foam=(1.0-smoothstep(0.1,1.7,edge))*smoothstep(0.3,0.9,sin(edge*5.5-time*2.1+worldPosition.x*0.17)*0.5+0.5)*(0.5+0.5*texture2D(normalSampler,worldPosition.xz*0.11+time*0.015).r);foam=max(foam,surf);
 gl_FragColor=vec4(mix(col,vec3(0.86,0.93,0.95)*(uAmbient*1.6+sunColor*0.35*sh),clamp(foam,0.0,0.8)),alpha);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
@@ -60,13 +90,13 @@ gl_FragColor=vec4(mix(col,vec3(0.86,0.93,0.95)*(uAmbient*1.6+sunColor*0.35*sh),c
 }`;
 
 const FAST_WATER_VS = `varying vec3 vWorldPos;void main(){vec4 wp=modelMatrix*vec4(position,1.0);vWorldPos=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}`;
-const FAST_WATER_FS = `uniform float time,uBump;uniform sampler2D normalSampler;uniform vec3 sunColor,sunDirection,uShallow,uDeep,uAmbient,uSkyReflect;varying vec3 vWorldPos;
+const FAST_WATER_FS = `uniform float time,uBump;uniform sampler2D normalSampler;uniform sampler2D uShore;uniform float uCoast;uniform vec3 sunColor,sunDirection,uShallow,uDeep,uAmbient,uSkyReflect;varying vec3 vWorldPos;
 float sdRect(vec2 p,vec2 c,vec2 h){vec2 q=abs(p-c)-h;return length(max(q,0.0))+min(max(q.x,q.y),0.0);}
 void main(){vec2 uv=vWorldPos.xz;vec3 nz=(texture2D(normalSampler,uv/9.0+vec2(time/28.0,time/48.0)).rgb+texture2D(normalSampler,uv/11.3-vec2(time/-32.0,time/52.0)).rgb)-1.0;
 vec3 N=normalize(vec3(nz.x*uBump,nz.z,nz.y*uBump)),V=normalize(cameraPosition-vWorldPos),Ls=normalize(sunDirection);
-float fres=0.04+0.92*pow(1.0-max(dot(N,V),0.0),4.5),sd=sdRect(uv,vec2(0.0,12.0),vec2(13.4,18.4)),edge=abs(sd),nh=max(dot(N,normalize(Ls+V)),0.0);
-vec3 col=mix(mix(uDeep,uShallow,1.0-smoothstep(-1.5,16.0,sd))*(uAmbient+sunColor*clamp(dot(N,Ls)*0.65+0.35,0.0,1.0)*0.52),uSkyReflect,fres*0.82)+sunColor*(pow(nh,16.0)*0.07+pow(nh,240.0)*1.3);
-float foam=(1.0-smoothstep(0.1,1.7,edge))*smoothstep(0.3,0.9,sin(edge*5.5-time*2.1+uv.x*0.17)*0.5+0.5);
+float fres=0.04+0.92*pow(1.0-clamp(dot(N,V)+0.07,0.0,1.0),4.5),sd=sdRect(uv,vec2(0.0,12.0),vec2(13.4,18.4)),edge=abs(sd),nh=max(dot(N,normalize(Ls+V)),0.0);${seaFloor("uv", "nz.x+nz.y")}
+vec3 col=mix(bed*(uAmbient+sunColor*clamp(dot(N,Ls)*0.65+0.35,0.0,1.0)*0.52),uSkyReflect,fres*0.82)+sunColor*(pow(nh,16.0)*0.07+pow(nh,240.0)*1.3);
+float foam=(1.0-smoothstep(0.1,1.7,edge))*smoothstep(0.3,0.9,sin(edge*5.5-time*2.1+uv.x*0.17)*0.5+0.5);foam=max(foam,surf);
 gl_FragColor=vec4(mix(col,vec3(0.86,0.93,0.95)*(uAmbient*1.5+sunColor*0.3),clamp(foam,0.0,0.75)),1.0);
 #include <tonemapping_fragment>
 #include <colorspace_fragment>
@@ -125,13 +155,14 @@ export class GameRenderer {
   private sky: THREE.Mesh; private envScene = new THREE.Scene(); private envCache = new Map<SkyId, THREE.WebGLRenderTarget>();
   private sceneFog = new THREE.Fog(0x8899aa, 80, 240);
   private skyUniforms: Record<string, { value: unknown }>;
+  private cloudRT = new THREE.WebGLRenderTarget(4096, 1024, { depthBuffer: false, wrapS: THREE.RepeatWrapping }); private cloudQuad: FullScreenQuad | null = null; private cloudSky: SkyId | null = null; private shadersStale = true;
   private water: THREE.Mesh | null = null; private waterIsPlanar = false; private waterFrame = 0;
   private gtaoPass: GTAOPass | null = null; private bloomPass: UnrealBloomPass; private gradePass: ShaderPass;
   private ballMesh: THREE.Mesh; private ballMat: THREE.MeshPhysicalMaterial;
   private ringMeshes: THREE.Mesh[] = [];
   private playerRigs: Array<CharacterRig | null> = [null, null, null, null];
   private rigAvatarCache: Array<AvatarConfig | null> = [null, null, null, null];
-  private _mirrorSaved: THREE.Object3D[] = []; private _gtaoSaved: THREE.Object3D[] = [];
+  private _mirrorSaved: THREE.Object3D[] = [];
   private dummyWhiteTex: THREE.DataTexture; private dummyBlackTex: THREE.DataTexture;
   private lastRenderCalls = 0; private lastRenderTris = 0; private lastShadowTime = -1;
   private lastShadowSize = 0; private lastMirror = -1; private lastSamples = -1;
@@ -165,7 +196,7 @@ export class GameRenderer {
     this.skyUniforms = {
       uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Vector3(1, 1, 1) },
       uZenithCol: { value: new THREE.Vector3() }, uHorizonCol: { value: new THREE.Vector3() },
-      uOceanCol: { value: new THREE.Vector3(0.012, 0.05, 0.1) }, uCloudCover: { value: 0.5 }, uTime: { value: 0 }, uStars: { value: 0 },
+      uOceanCol: { value: new THREE.Vector3(0.012, 0.05, 0.1) }, uCloudCover: { value: 0.5 }, uTime: { value: 0 }, uStars: { value: 0 }, uClouds: { value: this.cloudRT.texture },
     };
     const mkSkyMat = (disc: number, envMode: number) => new THREE.ShaderMaterial({
       uniforms: { ...this.skyUniforms, uDisc: { value: disc }, uEnvMode: { value: envMode } },
@@ -177,7 +208,7 @@ export class GameRenderer {
 
     this.textures = createTextures(this.maxAniso); this.geos = createSharedGeos();
     this.venues = new VenueManager(this.scene, this.textures, this.geos, assets);
-    this.courtLife = new CourtLife(this.venues.root, this.geos, assets, this.maxAniso, this.venues.ledScreenMesh);
+    this.courtLife = new CourtLife(this.venues.root, assets, this.maxAniso, this.venues.ledScreenMesh);
     this.vfx = new VfxSystem(this.scene);
 
     for (let i = 0; i < 4; i++) {
@@ -199,8 +230,9 @@ export class GameRenderer {
       this.gtaoPass.updateGtaoMaterial({ radius: 0.42, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 8, distanceFallOff: 1.0 });
       this.gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 1, samples: 8 });
       this.gtaoPass.blendIntensity = 0.80; this.gtaoPass.output = GTAOPass.OUTPUT.Off; this.gtaoPass.needsSwap = false;
-      const baseRender = this.gtaoPass.render.bind(this.gtaoPass);
-      this.gtaoPass.render = (...a: Parameters<GTAOPass["render"]>) => this.withHidden(this._gtaoSaved, [this.water, this.sky, this.vfx.group, ...this.venues.gtaoHidden, ...this.courtLife.gtaoHidden], () => baseRender(...a));
+      // Reuse the beauty pass depth: no second geometry pass, and nothing in view can be missing from the occlusion.
+      this.composer.renderTarget2.depthTexture = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
+      this.gtaoPass.setGBuffer(this.composer.renderTarget2.depthTexture, undefined as unknown as THREE.Texture);
       this.composer.addPass(this.gtaoPass);
     } catch { this.gtaoPass = null; }
 
@@ -278,7 +310,7 @@ export class GameRenderer {
         uniforms: {
           time: { value: 0 }, uBump: { value: 1.25 }, normalSampler: { value: this.textures.waterN },
           sunDirection: { value: new THREE.Vector3(0, 1, 0) }, sunColor: { value: new THREE.Color(1, 1, 1) },
-          uShallow: { value: rgb([0.05, 0.42, 0.42]) }, uDeep: { value: rgb([0.01, 0.048, 0.1]) },
+          uShallow: { value: rgb([0.045, 0.50, 0.47]) }, uDeep: { value: rgb([0.008, 0.075, 0.16]) }, uShore: { value: this.textures.shore }, uCoast: { value: vDef.isCoastal ? 1 : 0 },
           uAmbient: { value: new THREE.Color(0.3, 0.3, 0.3) }, uSkyReflect: { value: new THREE.Color(0.25, 0.45, 0.65) },
         },
         vertexShader: FAST_WATER_VS, fragmentShader: FAST_WATER_FS,
@@ -290,7 +322,7 @@ export class GameRenderer {
         textureWidth: res, textureHeight: res, waterNormals: this.textures.waterN,
         sunDirection: new THREE.Vector3(0, 1, 0), sunColor: 0xffffff, waterColor: 0x001e0f, distortionScale: 2.2, fog: true,
       });
-      Object.assign(w.material.uniforms, { uShallow: { value: rgb([0.05, 0.42, 0.42]) }, uDeep: { value: rgb([0.01, 0.048, 0.1]) }, uAmbient: { value: new THREE.Color(0.3, 0.3, 0.3) }, uBump: { value: 1.35 } });
+      Object.assign(w.material.uniforms, { uShallow: { value: rgb([0.045, 0.50, 0.47]) }, uDeep: { value: rgb([0.008, 0.075, 0.16]) }, uShore: { value: this.textures.shore }, uCoast: { value: vDef.isCoastal ? 1 : 0 }, uAmbient: { value: new THREE.Color(0.3, 0.3, 0.3) }, uBump: { value: 1.35 } });
       w.material.fragmentShader = WATER_FS; w.material.needsUpdate = true; w.receiveShadow = true;
       const origMirror = w.onBeforeRender;
       w.onBeforeRender = (r, sc, cam, g, mat, grp) => {
@@ -320,6 +352,14 @@ export class GameRenderer {
     (this.skyUniforms.uHorizonCol.value as THREE.Vector3).set(...pr.horizon);
     this.skyUniforms.uCloudCover.value = pr.cloud;
     this.skyUniforms.uStars.value = pr.id === "night" ? 1 : pr.id === "twilight" ? 0.35 : 0;
+    if (this.cloudSky === pr.id) return;
+    this.cloudSky = pr.id;
+    this.cloudQuad ??= new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { uSunDir: this.skyUniforms.uSunDir, uCloudCover: this.skyUniforms.uCloudCover }, depthTest: false, depthWrite: false, fragmentShader: CLOUD_FS,
+      vertexShader: "varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}",
+    }));
+    const prev = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.cloudRT); this.cloudQuad.render(this.renderer); this.renderer.setRenderTarget(prev);
   }
 
   private getOrBakeSkyEnv(pr: SkyPreset): THREE.WebGLRenderTarget {
@@ -378,6 +418,7 @@ export class GameRenderer {
       this.sun.shadow.mapSize.set(q.shadow, q.shadow); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null; this.lastShadowSize = q.shadow;
     }
     if (this.lastMirror !== q.mirror) { this.buildWater(q.mirror); this.lastMirror = q.mirror; }
+    this.courtLife.setCrowdLod(q.mirror > 0 ? "Hi" : "Lo");
     this.bloomPass.enabled = q.bloom; if (q.bloom) this.bloomPass.setSize(halfW, halfH);
     const gu = this.gradePass.uniforms;
     gu.uBloomEnable.value = q.bloom ? 1 : 0; gu.tBloom.value = q.bloom ? this.bloomPass.renderTargetsHorizontal[0].texture : this.dummyBlackTex;
@@ -490,6 +531,12 @@ export class GameRenderer {
     }
   }
 
+  /** Start every missing shader at once: the driver then links them side by side, not one by one as each is first drawn. */
+  private precompile(): void {
+    const prev = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.composer.renderTarget2); this.renderer.compile(this.scene, this.camera); this.renderer.setRenderTarget(prev);
+  }
+
   public render(params: {
     now: number; dt: number; preset: SkyPreset; venueId: VenueId; game: GameState; players: PlayerState[]; avatars: AvatarConfig[];
     visibleSlots: boolean[]; ball: BallState; netHit: NetHitState; crowdCheer: number; crowdHop: number; marks: BounceMark[];
@@ -500,12 +547,12 @@ export class GameRenderer {
     const focusSlot: PlayerSlot = params.focusSlot ?? 0, isSpectator = !!params.isSpectator;
 
     if (this.venues.activeVenue !== venueId) {
-      this.venues.setVenue(venueId); this.courtLife.setVenueMode(venueId);
+      this.venues.setVenue(venueId);
       const vDef = VENUES[venueId];
       if (this.water) { this.water.visible = vDef.hasWater; this.water.position.y = vDef.waterY; }
       this.appliedPreset = null; this.renderer.shadowMap.needsUpdate = true;
     }
-    if (this.appliedPreset !== preset) { this.applyPreset(preset); this.renderer.shadowMap.needsUpdate = true; }
+    if (this.appliedPreset !== preset) { this.applyPreset(preset); this.renderer.shadowMap.needsUpdate = true; this.shadersStale = true; }
     if (!game.paused && (this.lastShadowTime < 0 || now - this.lastShadowTime >= 1 / 62)) { this.lastShadowTime = now; this.renderer.shadowMap.needsUpdate = true; }
 
     this.venues.setTrophyVisible(trophyCeremony); this.venues.setTrainingBasketVisible(game.mode === "training");
@@ -573,6 +620,7 @@ export class GameRenderer {
       }
     });
 
+    if (this.shadersStale) { this.shadersStale = false; this.precompile(); }
     this.renderer.info.autoReset = false; this.renderer.info.reset();
     if (!this.splitOn) { this.updateLensFlare(aspect, now); this.composer.render(); }
     else {

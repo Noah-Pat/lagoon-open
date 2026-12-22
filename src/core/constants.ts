@@ -114,9 +114,9 @@ export const PRESETS: Record<SkyId, SkyPreset> = {
   },
   noon: {
     id: "noon", label: "Resort Noon", sunDir: [-0.28, 0.87, 0.40], sunCol: [1.55, 1.46, 1.30],
-    zenith: [0.03, 0.26, 0.78], horizon: [0.34, 0.66, 0.88], sky: [0.22, 0.34, 0.44], ground: [0.12, 0.11, 0.09],
+    zenith: [0.03, 0.26, 0.78], horizon: [0.34, 0.66, 0.88], sky: [0.34, 0.42, 0.48], ground: [0.24, 0.21, 0.17],
     fogNear: 82, fogFar: 245, cloud: 0.34, pointCount: 0, pointCol: rep4([0, 0, 0]), pointDist: 11.5,
-    lanternGlow: 0.12, floodGlow: 0.05, floodIntensity: 0, exposure: 1.02, presetExposure: 0.84,
+    lanternGlow: 0.12, floodGlow: 0.05, floodIntensity: 0, exposure: 1.02, presetExposure: 0.90,
     bloom: { threshold: 0.88, strength: 0.24, spread: 1.15 }, flare: 0.16, vignette: 0.24,
   },
   twilight: {
